@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Database (large binary files)
+*.db
+
+# IDE
+.vscode/
+.idea/
+
+# Large data files
+*.docx
+*.pdf
+*.xlsx
+*.csv
+
+# Outputs
+outputs/
+extracted_media/
+rendered_cement_report/
+
+# Temporary
+_debug_*.txt
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Keep project files, exclude database
+cement_blanket_system/database/*.db
+cement_blanket_system/__pycache__/
+
+# But keep the project Excel data
+!cement_blanket_system/data/*.xlsx

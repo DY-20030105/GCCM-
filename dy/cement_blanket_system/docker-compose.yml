@@ -1,0 +1,48 @@
+# 水泥毯综合数据库系统 — Docker Compose 一键部署
+# 启动: docker-compose up -d
+# 停止: docker-compose down
+# 查看日志: docker-compose logs -f
+
+version: "3.8"
+
+services:
+  cement-blanket-app:
+    build: .
+    container_name: cement_blanket_db
+    ports:
+      - "8501:8501"
+    environment:
+      - PORT=8501
+      - APP_NAME=水泥毯综合数据库
+      - TZ=Asia/Shanghai
+      # 可选：设置访问密码（留空则不启用认证）
+      - APP_PASSWORD=
+    volumes:
+      # 持久化数据库（容器重启不丢失）
+      - ./database:/app/database
+      # 持久化导出文件
+      - ./outputs:/app/outputs
+      # Excel 数据文件
+      - ./data:/app/data:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 可选：Nginx 反向代理（生产环境推荐）
+  nginx:
+    image: nginx:alpine
+    container_name: cement_blanket_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - cement-blanket-app
+    restart: unless-stopped
+    profiles:
+      - production  # 仅在指定 --profile production 时启动

@@ -1,0 +1,36 @@
+[server]
+# 监听所有网络接口（允许局域网内其他设备访问）
+address = "0.0.0.0"
+port = 8501
+
+# 允许跨域访问
+enableCORS = false
+enableXsrfProtection = false
+
+# 无头模式
+headless = true
+
+# 允许 WebSocket 连接
+enableWebsocketCompression = true
+
+# 文件上传大小限制
+maxUploadSize = 50
+
+[browser]
+# 启动时不自动打开浏览器
+serverAddress = "0.0.0.0"
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#2E86C1"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F0F2F6"
+textColor = "#262730"
+font = "sans serif"
+
+[logger]
+level = "info"
+
+[client]
+showErrorDetails = true
+toolbarMode = "auto"

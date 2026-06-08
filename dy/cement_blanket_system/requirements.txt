@@ -1,0 +1,27 @@
+# 水泥毯产品-地质-案例综合数据库与适配分析系统
+# Python 依赖包
+
+# 核心
+pandas>=1.4.0
+numpy>=1.21.0
+openpyxl>=3.0.0
+
+# 数据库
+sqlalchemy>=1.4.0
+
+# Web 前端
+streamlit>=1.28.0
+
+# 可视化
+plotly>=5.14.0
+
+# 联网查询
+ddgs>=9.0.0
+requests>=2.28.0
+lxml>=4.9.0
+
+# 部署（可选）
+# ngrok: https://ngrok.com/download
+
+# Python 标准库（无需额外安装）:
+# sqlite3, os, sys, re, io, socket, subprocess
