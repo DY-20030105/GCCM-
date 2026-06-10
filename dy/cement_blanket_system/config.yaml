@@ -1,0 +1,144 @@
+# ============================================================
+# 水泥毯产品-地质-案例综合数据库与适配分析系统
+# 配置文件 — 所有可调参数集中管理
+# ============================================================
+
+# ── 系统基本信息 ──
+system:
+  name: "水泥毯综合数据库与适配分析系统"
+  version: "2026-06-10"
+  description: "产品—地质—案例综合数据库与可视化查询系统"
+  debug: false  # 调试模式（生产环境请设为 false）
+
+# ── 服务器配置 ──
+server:
+  host: "0.0.0.0"        # 监听地址，0.0.0.0 表示接受所有网络接口
+  port: 8501              # 服务端口
+  enable_cors: false      # 是否允许跨域访问
+  enable_xsrf: false      # 是否启用 XSRF 保护
+
+# ── 数据库配置 ──
+database:
+  type: "sqlite"          # sqlite | postgresql | mysql
+  # SQLite 配置
+  sqlite:
+    path: "database/cement_blanket.db"  # 数据库文件路径（相对于项目根目录）
+    wal_mode: true        # WAL 模式（允许读写并发，提升多人使用性能）
+  # PostgreSQL 配置（预留，将 type 改为 postgresql 后生效）
+  postgresql:
+    host: "localhost"
+    port: 5432
+    database: "cement_blanket"
+    username: "postgres"
+    password: ""          # 建议通过环境变量 DB_PASSWORD 设置
+  # MySQL 配置（预留）
+  mysql:
+    host: "localhost"
+    port: 3306
+    database: "cement_blanket"
+    username: "root"
+    password: ""          # 建议通过环境变量 DB_PASSWORD 设置
+
+# ── 联网查询配置 ──
+online_search:
+  enabled: true           # 是否启用联网查询功能
+  mode: "auto"            # auto（自动检测）| online（强制联网）| offline（仅本地）
+  timeout: 15             # 请求超时时间（秒）
+  max_retries: 2          # 最大重试次数
+
+  # 搜索后端（按优先级排序，首个可用的将被使用）
+  # 支持的搜索后端: bing, tavily, serpapi, ddgs, local_only
+  search_backends:
+    - "ddgs"              # DuckDuckGo（免费，无需 Key，但可能不稳定）
+    # - "bing"            # Bing Search API（需配置 bing_api_key）
+    # - "tavily"           # Tavily Search API（需配置 tavily_api_key）
+    # - "serpapi"          # SerpAPI（需配置 serpapi_api_key）
+    # - "local_only"       # 仅使用本地资料库
+
+  # API Keys（通过环境变量设置更安全，此处仅作说明）
+  # 设置方式1: 环境变量 export BING_API_KEY=your_key
+  # 设置方式2: 修改下方配置（不推荐，注意不要提交到 git）
+  bing_api_key: ""        # Bing Search API v7 Key (https://portal.azure.com)
+  tavily_api_key: ""      # Tavily Search API Key (https://tavily.com)
+  serpapi_api_key: ""     # SerpAPI Key (https://serpapi.com)
+
+  # 学术搜索
+  academic_search:
+    enabled: true
+    provider: "semantic_scholar"  # semantic_scholar（免费）| openalex | crossref
+    max_results: 10
+
+  # 本地资料库
+  local_knowledge_base:
+    enabled: true         # 离线/回退时使用内置知识库和数据库资料
+
+# ── 用户认证配置 ──
+auth:
+  mode: "none"            # none（无认证）| single（单密码）| multi（多用户）
+
+  # 单密码模式
+  single_password: ""     # 为空则从环境变量 APP_PASSWORD 读取
+
+  # 多用户模式（管理员 + 普通用户）
+  # 管理员：可增删改数据、导入导出、配置系统
+  # 普通用户：只能查询、筛选、查看图表和导出结果
+  multi_users:
+    admin:
+      password: "cement2026"       # 管理员密码（请修改！）
+      role: "admin"
+      display_name: "管理员"
+    viewer:
+      password: "viewer2026"       # 查看者密码（请修改！）
+      role: "viewer"
+      display_name: "查看用户"
+
+  session_timeout: 86400  # 会话超时（秒），默认 24 小时
+
+# ── Excel 导入导出配置 ──
+import_export:
+  excel_file: "data/水泥毯产品-地质-案例综合数据库.xlsx"
+  export_dir: "outputs"
+  # Excel 中各 Sheet 与数据库表的映射
+  sheet_table_mapping:
+    "01_产品性能库": "products"
+    "02_地质工程条件库": "geology_conditions"
+    "03_边坡工点风险库": "slope_risk_points"
+    "04_案例库_标准化": "engineering_cases"
+    "05_场景需求矩阵": "scenario_requirements"
+    "06_产品地质案例适配矩阵": "adaptation_matrix"
+    "07_评分模板": "scoring_templates"
+    "08_资料来源与文献": "references_lib"
+
+# ── 日志配置 ──
+logging:
+  level: "INFO"           # DEBUG | INFO | WARNING | ERROR
+  file: "logs/system.log"
+  max_file_size_mb: 10    # 单个日志文件最大大小
+  backup_count: 5         # 保留的日志备份数量
+  format: "%(asctime)s [%(levelname)s] %(name)s - %(message)s"
+
+# ── 数据校验规则 ──
+validation:
+  # 必填字段（按表配置）
+  required_fields:
+    products: ["product_id", "brand", "model_spec"]
+    geology_conditions: ["strata_id", "strata_name"]
+    slope_risk_points: ["slope_id"]
+    engineering_cases: ["case_id", "case_name"]
+    scenario_requirements: ["app_scenario"]
+    adaptation_matrix: ["adaptation_id"]
+    scoring_templates: ["scheme_id", "product_id"]
+    references_lib: ["ref_id", "title"]
+
+  # 唯一性约束（按表配置，主键字段自动唯一）
+  unique_fields:
+    products: ["product_id"]
+    geology_conditions: ["strata_id"]
+    engineering_cases: ["case_id"]
+
+  # 数值范围约束
+  numeric_ranges:
+    thickness_mm: {min: 0, max: 100}
+    unit_weight_kg_m2: {min: 0, max: 50}
+    compressive_strength_mpa: {min: 0, max: 200}
+    score_hydro_erosion: {min: 1, max: 5}

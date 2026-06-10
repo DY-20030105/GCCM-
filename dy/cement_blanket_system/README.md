@@ -1,6 +1,6 @@
-# 水泥毯产品-地质-案例综合数据库与适配分析系统
+# 🏗️ 水泥毯产品-地质-案例综合数据库与适配分析系统
 
-面向科研项目的**产品—地质—案例**综合数据库与可视化查询系统。
+面向科研与工程项目的 **产品—地质—案例** 综合数据库与可视化查询系统。
 
 ## 核心分析逻辑
 
@@ -9,52 +9,80 @@
 → 推荐产品等级 → 推荐厚度 → 工程案例证据 → 适配结论 → 风险控制措施
 ```
 
+---
+
+## 📋 目录
+
+1. [系统功能](#系统功能)
+2. [用户角色说明](#用户角色说明)
+3. [本地运行方式](#本地运行方式)
+4. [甲方服务器部署方式](#甲方服务器部署方式)
+5. [Docker 部署方式](#docker-部署方式)
+6. [数据库维护方式](#数据库维护方式)
+7. [联网查询配置方式](#联网查询配置方式)
+8. [用户权限说明](#用户权限说明)
+9. [配置文件说明](#配置文件说明)
+10. [项目文件结构](#项目文件结构)
+11. [后续扩展建议](#后续扩展建议)
+
+---
+
 ## 系统功能
 
-| 页面 | 功能 |
-|------|------|
-| 🏠 首页 Dashboard | 数据库总览、KPI指标、分布图表 |
-| 📦 产品性能查询 | 按厂家/规格/ASTM/厚度/强度筛选产品 |
-| 🌍 地质工程条件查询 | 按地层/水敏性/风险查询地质条件 |
-| ⛰️ 边坡工点风险查询 | 按合同段/里程/地层查询边坡工点 |
-| 📋 工程案例查询 | 按国家/场景/年份查询国内外案例 |
-| 🎯 场景需求矩阵 | 查询各场景性能需求与不适用边界 |
-| 🔗 适配分析（核心） | 地质→场景→产品→案例联动分析 |
-| 📊 适配评分 | 方案比选、综合评分、雷达图 |
-| 📚 文献资料 | 标准/论文/产品资料管理 |
-| 🌐 **联网查询（NEW）** | **在线检索最新标准、论文、产品、案例** |
-| 🔍 全局搜索 | 跨表关键词搜索 |
+| 页面 | 功能 | 权限 |
+|------|------|------|
+| 🏠 首页 Dashboard | 数据库总览、KPI指标、系统状态、图表 | 所有人 |
+| 📦 产品性能查询 | 按厂家/规格/ASTM/厚度/强度筛选产品 | 所有人 |
+| 🌍 地质工程条件查询 | 按地层/水敏性/风险查询地质条件 | 所有人 |
+| ⛰️ 边坡工点风险查询 | 按合同段/里程/地层查询边坡工点 | 所有人 |
+| 📋 工程案例查询 | 按国家/场景/年份查询国内外案例 | 所有人 |
+| 🎯 场景需求矩阵 | 查询各场景性能需求与不适用边界 | 所有人 |
+| 🔗 适配分析（核心） | 地质→场景→产品→案例联动分析 | 所有人 |
+| 📊 适配评分 | 方案比选、综合评分、雷达图 | 所有人 |
+| 📚 文献资料 | 标准/论文/产品资料管理 | 所有人 |
+| 🌐 联网查询 | 在线检索最新标准、论文、产品、案例 | 所有人 |
+| 🔍 全局搜索 | 跨表关键词搜索 | 所有人 |
+| ✏️ 数据编辑管理 | 在线增删改查数据、导入导出 Excel | **仅管理员** |
+| ⚙️ 系统管理 | 系统状态、数据库维护、配置查看 | **仅管理员** |
 
-## 快速开始
+## 用户角色说明
 
-### 1. 安装依赖
+| 角色 | 权限 | 默认账号 |
+|------|------|----------|
+| 管理员 (admin) | 增删改查、导入导出、系统配置、数据编辑 | `admin` / `cement2026` |
+| 普通用户 (viewer) | 查询、筛选、查看图表、导出结果 | `viewer` / `viewer2026` |
 
-```bash
-pip install -r requirements.txt
-```
+> 角色配置在 `config.yaml` 的 `auth.multi_users` 部分，可直接修改密码。
 
-### 2. 放置 Excel 文件
+---
 
-将 `水泥毯产品-地质-案例综合数据库.xlsx` 放置在 `data/` 目录下：
+## 本地运行方式
 
-```
-cement_blanket_system/
-├── data/
-│   └── 水泥毯产品-地质-案例综合数据库.xlsx
-```
+### 1. 环境要求
 
-### 3. 导入数据库
+- Python 3.10+
+- 操作系统：Windows / macOS / Linux
+
+### 2. 安装依赖
 
 ```bash
 cd cement_blanket_system
+pip install -r requirements.txt
+```
+
+### 3. 导入数据
+
+将 `水泥毯产品-地质-案例综合数据库.xlsx` 放置在 `data/` 目录下，然后运行：
+
+```bash
 python import_excel.py
 ```
 
 该脚本会：
-- 读取 Excel 所有 10 个工作表
-- 检查数据质量（缺失值、重复值、异常值）
-- 清洗和标准化数据（字段名英文化、数值提取等）
-- 导入 SQLite 数据库
+- 读取 Excel 所有工作表的原始数据
+- 执行数据清洗（字段名英文化、数值提取、标准化）
+- 创建 SQLite 数据库并导入所有数据
+- 生成数据质量报告
 
 ### 4. 启动系统
 
@@ -64,222 +92,471 @@ streamlit run app.py
 
 浏览器访问 `http://localhost:8501`
 
-### 5. 分享给团队（公网访问）
+### 5. 局域网共享（同 WiFi/办公室）
 
-**方式一：局域网共享**（同WiFi/办公室网络）
-```bash
-python deploy.py
-```
-启动后侧边栏会显示局域网地址，其他设备直接访问即可。
+直接分享侧边栏显示的局域网地址即可，例如 `http://192.168.1.100:8501`。
 
-**方式二：ngrok 公网隧道**（远程协作，免费）
-```bash
-# 先安装 ngrok: https://ngrok.com/download
-python deploy.py --ngrok
-```
-启动后会生成临时公网URL（如 `https://xxxx.ngrok.io`），任何人可通过互联网访问。
+或使用部署工具：
 
-**方式三：Cloudflare Tunnel**（更稳定）
 ```bash
-cloudflared tunnel --url http://localhost:8501
+python deploy.py            # 局域网共享模式
+python deploy.py --ngrok    # 生成公网隧道（需安装 ngrok）
 ```
 
-## 联网查询功能
+---
 
-系统新增 **🌐 联网查询** 页面，支持：
+## 甲方服务器部署方式
 
-- **🌍 网页搜索**: 通过 DuckDuckGo 检索水泥毯/GCCM 最新项目、产品信息
-- **📄 学术论文**: 通过 Semantic Scholar API 检索学术论文（免费，无需Key）
-- **📏 ASTM标准**: 内置水泥毯相关 ASTM 标准库 + 在线补充检索
-- **⚡ 快速查询**: 预设常用检索词一键查询
+### 前提条件
+
+- 一台 Linux/Windows 服务器（内网即可，无需公网）
+- 安装 Docker 和 Docker Compose
+- 开放服务器防火墙上对应端口
+
+### 部署步骤
+
+#### 第 1 步：安装 Docker
+
+```bash
+# Linux (Ubuntu/Debian)
+curl -fsSL https://get.docker.com | bash
+sudo apt install docker-compose -y
+
+# Windows Server
+# 下载 Docker Desktop: https://www.docker.com/products/docker-desktop
+```
+
+#### 第 2 步：上传项目文件
+
+将 `cement_blanket_system/` 整个文件夹上传到服务器：
+
+```bash
+# 示例：上传到 /opt/
+scp -r cement_blanket_system/ user@服务器IP:/opt/
+```
+
+或者使用 U盘、共享文件夹等方式拷贝。
+
+#### 第 3 步：修改配置文件
+
+在服务器上编辑 `config.yaml`：
+
+```bash
+cd /opt/cement_blanket_system
+nano config.yaml
+```
+
+**必须修改的配置**：
+
+```yaml
+# 端口（如果 8501 已被占用）
+server:
+  port: 8501
+
+# 认证模式（建议启用密码）
+auth:
+  mode: "multi"          # 改为 multi 启用多用户
+  multi_users:
+    admin:
+      password: "你的管理密码"      # ⚠️ 请修改！
+      role: "admin"
+      display_name: "管理员"
+    viewer:
+      password: "你的查看密码"      # ⚠️ 请修改！
+      role: "viewer"
+      display_name: "查看用户"
+
+# 联网查询（如果服务器无公网）
+online_search:
+  enabled: false         # 设置为 false 关闭联网查询
+  mode: "offline"
+  search_backends:
+    - "local_only"       # 仅使用本地资料库
+```
+
+#### 第 4 步：启动系统
+
+```bash
+cd /opt/cement_blanket_system
+
+# 基础模式（8501端口访问）
+docker-compose up -d
+
+# 生产模式（带 Nginx 反向代理，80端口）
+docker-compose --profile production up -d
+```
+
+#### 第 5 步：访问系统
+
+- **基础模式**: `http://服务器内网IP:8501`
+- **生产模式**: `http://服务器内网IP`（无需端口号）
+
+#### 第 6 步：开放防火墙端口（如需要）
+
+```bash
+# Linux (firewalld)
+sudo firewall-cmd --add-port=8501/tcp --permanent
+sudo firewall-cmd --reload
+
+# Linux (iptables)
+sudo iptables -A INPUT -p tcp --dport 8501 -j ACCEPT
+
+# Windows
+# 控制面板 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 TCP 8501
+```
+
+---
+
+## Docker 部署方式
+
+### 快速启动
+
+```bash
+# 1. 确保 data/ 目录下有 Excel 文件（首次启动时导入）
+# 2. 构建并启动
+docker-compose up -d
+
+# 3. 查看状态
+docker-compose ps
+
+# 4. 查看日志
+docker-compose logs -f cement-blanket-app
+
+# 5. 停止
+docker-compose down
+```
+
+### 启用密码保护
+
+```bash
+# 方式1：通过环境变量
+export AUTH_MODE=single
+export APP_PASSWORD=my_password_123
+docker-compose up -d
+
+# 方式2：修改 docker-compose.yml 中的 environment 部分
+```
+
+### 生产环境（带 Nginx 80端口）
+
+```bash
+docker-compose --profile production up -d
+```
+
+访问 `http://服务器IP` 即可（80端口，无需加端口号）。
+
+### 自定义端口
+
+```bash
+# 通过环境变量指定端口
+export PORT=8080
+docker-compose up -d
+# 访问: http://服务器IP:8080
+```
+
+---
+
+## 数据库维护方式
+
+### 备份数据库
+
+**方式 1：通过系统界面**
+
+管理员登录 → ⚙️ 系统管理 → 数据库维护 → 点击"创建备份"
+
+备份文件保存在 `outputs/backups/` 目录。
+
+**方式 2：命令行**
+
+```bash
+# 直接复制数据库文件
+cp database/cement_blanket.db outputs/backups/cement_blanket_backup_$(date +%Y%m%d).db
+```
+
+**方式 3：导出 Excel**
+
+管理员登录 → ✏️ 数据编辑管理 → 导入导出 → 下载完整数据库 Excel
+
+### 导入 Excel
+
+**方式 1：通过系统界面（推荐）**
+
+管理员登录 → ⚙️ 系统管理 → 数据库维护 → 上传 Excel → 开始批量导入
+
+**方式 2：命令行**
+
+```bash
+python import_excel.py
+```
+
+### 导出 Excel
+
+**方式 1：通过系统界面**
+
+管理员登录 → ✏️ 数据编辑管理 → 导入导出 → 导出当前表/完整数据库
+
+**方式 2：命令行**
+
+```bash
+python -c "from modules.import_export import export_db_to_excel; export_db_to_excel('outputs/数据库导出.xlsx')"
+```
+
+### 恢复数据
+
+```bash
+# 1. 停止系统
+docker-compose down
+
+# 2. 恢复备份
+cp outputs/backups/cement_blanket_backup_20260610.db database/cement_blanket.db
+
+# 3. 重启系统
+docker-compose up -d
+```
+
+---
+
+## 联网查询配置方式
+
+### 方案 1：使用免费搜索（默认，无需 API Key）
+
+系统默认使用 **DuckDuckGo** 搜索（通过 `ddgs` 库），免费无需 API Key。
+
+> ⚠️ DuckDuckGo 搜索在国内可能不稳定。如果搜索频繁失败，建议切换到方案 2 或方案 3。
+
+### 方案 2：配置 Bing Search API（推荐）
+
+1. 创建 Azure 账号：https://portal.azure.com
+2. 创建 Bing Search v7 资源
+3. 获取 API Key
+
+配置方式（选其一）：
+
+```bash
+# 方式 A：环境变量
+export BING_API_KEY=your_azure_key_here
+
+# 方式 B：修改 config.yaml
+online_search:
+  search_backends:
+    - "bing"
+  bing_api_key: "your_azure_key_here"
+```
+
+### 方案 3：配置 Tavily Search API
+
+1. 注册 Tavily：https://tavily.com
+2. 获取 API Key（有免费额度）
+
+```bash
+export TAVILY_API_KEY=your_tavily_key
+```
+
+### 方案 4：无公网环境（仅本地资料库）
+
+如果甲方服务器**无法访问公网**（内网隔离），配置：
+
+```yaml
+# config.yaml
+online_search:
+  enabled: false
+  mode: "offline"
+  search_backends:
+    - "local_only"
+```
+
+此时系统：
+- 联网查询页面仅显示内置知识库和本地资料库
+- 联网搜索区域显示"联网查询已禁用"提示
+- 系统不会尝试发起网络请求
+- 用户仍可使用本地数据库中的文献、案例、适配规则进行检索
+
+### 方案 5：自动模式（推荐默认）
+
+```yaml
+online_search:
+  mode: "auto"   # 自动检测网络，在线时联网搜索，离线时回退本地
+```
+
+系统会：
+1. 尝试调用配置的搜索后端
+2. 如果全部失败，自动回退到本地资料库检索
+3. 显示清晰的提示："当前网络不可用，以下为本地资料库检索结果"
+
+---
+
+## 用户权限说明
+
+### 默认账号
+
+| 用户名 | 密码 | 角色 |
+|--------|------|------|
+| admin | cement2026 | 管理员 |
+| viewer | viewer2026 | 普通用户（只读） |
+
+> ⚠️ **请立即修改默认密码！** 编辑 `config.yaml` 中 `auth.multi_users` 部分。
+
+### 修改密码
+
+编辑 `config.yaml`：
+
+```yaml
+auth:
+  mode: "multi"
+  multi_users:
+    admin:
+      password: "新密码"       # 修改这里
+      role: "admin"
+      display_name: "管理员"
+    viewer:
+      password: "新密码"       # 修改这里
+      role: "viewer"
+      display_name: "查看用户"
+```
+
+修改后重启系统生效。
+
+### 管理员权限
+
+- ✅ 查询所有数据
+- ✅ 新增、修改、删除数据
+- ✅ 批量导入 Excel
+- ✅ 导出数据
+- ✅ 系统配置查看
+- ✅ 数据库备份
+- ✅ 所有图表和可视化
+
+### 普通用户权限
+
+- ✅ 查询所有数据
+- ✅ 筛选和排序
+- ✅ 查看所有图表
+- ✅ 导出查询结果
+- ❌ 不能修改数据
+- ❌ 不能访问数据编辑页面
+- ❌ 不能访问系统管理页面
+
+### 使用单密码模式
+
+适合小团队，所有人共用一个密码：
+
+```yaml
+auth:
+  mode: "single"
+  single_password: "your_shared_password"
+```
+
+或环境变量：
+
+```bash
+export AUTH_MODE=single
+export APP_PASSWORD=your_shared_password
+```
+
+---
+
+## 配置文件说明
+
+所有配置集中在 `config.yaml` 中。以下是关键配置说明：
+
+| 配置项 | 说明 | 默认值 |
+|--------|------|--------|
+| `server.port` | 服务端口 | 8501 |
+| `server.host` | 监听地址 | 0.0.0.0（所有接口） |
+| `database.sqlite.path` | 数据库文件路径 | database/cement_blanket.db |
+| `auth.mode` | 认证模式 | none |
+| `auth.multi_users` | 多用户账号密码 | 见上方 |
+| `online_search.enabled` | 启用联网查询 | true |
+| `online_search.mode` | 搜索模式 | auto |
+| `online_search.search_backends` | 搜索后端优先级 | ["ddgs"] |
+| `online_search.bing_api_key` | Bing 搜索 Key | （空） |
+| `online_search.tavily_api_key` | Tavily 搜索 Key | （空） |
+| `logging.level` | 日志级别 | INFO |
+| `logging.file` | 日志文件路径 | logs/system.log |
+
+**环境变量覆盖**：所有配置都可以通过环境变量覆盖，环境变量名见 `config.py`。
+
+---
 
 ## 项目文件结构
 
 ```
 cement_blanket_system/
 │
-├── app.py                  # Streamlit 主应用（10个页面）
-├── database.py             # SQLite 数据库连接与表结构
-├── data_cleaning.py        # 数据清洗、标准化、字段映射
-├── import_excel.py         # Excel → SQLite 导入主脚本
-├── queries.py              # 数据库查询接口
-├── visualization.py        # Plotly 可视化图表（12+图表）
-├── online_search.py        # 联网检索模块（NEW）
-├── deploy.py               # 公网部署工具（NEW）
-├── requirements.txt        # Python 依赖
-├── README.md               # 本文件
-├── .streamlit/
-│   └── config.toml         # Streamlit 配置（外网访问）
+├── app.py                      # Streamlit 主应用入口
+├── config.py                   # 配置加载模块
+├── config.yaml                 # 集中配置文件
+├── database.py                 # SQLite 数据库连接与表结构
+├── data_cleaning.py            # 数据清洗、标准化、字段映射
+├── import_excel.py             # Excel → SQLite 导入主脚本
+├── queries.py                  # 数据库查询接口
+├── visualization.py            # Plotly 可视化图表
+├── online_search.py            # 联网检索模块（多后端支持）
+├── auth.py                     # 认证模块（备选方案）
+├── deploy.py                   # 公网/局域网部署工具
+├── requirements.txt            # Python 依赖
+├── README.md                   # 本文档
 │
-├── data/
+├── modules/                    # 业务模块
+│   ├── db.py                   # 数据 CRUD 操作
+│   ├── import_export.py        # Excel 导入导出
+│   └── utils.py                # 日志、校验、工具函数
+│
+├── data/                       # 数据文件
 │   └── 水泥毯产品-地质-案例综合数据库.xlsx
 │
-├── database/
-│   └── cement_blanket.db   # SQLite 数据库文件（自动生成）
+├── database/                   # SQLite 数据库
+│   └── cement_blanket.db
 │
-└── outputs/                # 查询结果导出目录
+├── outputs/                    # 导出结果
+│   ├── 导出结果/
+│   └── backups/
+│
+├── logs/                       # 运行日志
+│   └── system.log
+│
+├── Dockerfile                  # Docker 镜像构建文件
+├── docker-compose.yml          # Docker Compose 编排
+├── nginx.conf                  # Nginx 反向代理配置
+├── entrypoint.sh               # Docker 容器启动脚本
+├── start_and_share.bat         # Windows 一键启动脚本
+│
+└── .streamlit/
+    └── config.toml             # Streamlit 运行时配置
 ```
 
-## 数据表结构
+---
 
-| 表名 | 来源Sheet | 主键 | 记录数 |
-|------|-----------|------|--------|
-| products | 01_产品性能库 | product_id | 16 |
-| geology_conditions | 02_地质工程条件库 | strata_id | 11 |
-| slope_risk_points | 03_边坡工点风险库 | slope_id | 10 |
-| engineering_cases | 04_案例库_标准化 | case_id | 11 |
-| scenario_requirements | 05_场景需求矩阵 | scenario_id | 5 |
-| adaptation_matrix | 06_产品地质案例适配矩阵 | adaptation_id | 8 |
-| scoring_templates | 07_评分模板 | scheme_id | 4 |
-| references_lib | 08_资料来源与文献 | ref_id | 13 |
-| field_dictionary | 09_字段字典 | id | 7 |
-| field_mapping | 自动生成 | id | ~80 |
+## 后续扩展建议
 
-## 可视化图表
+1. **升级 PostgreSQL**：当使用人数超过 15 人时，将 `database.type` 改为 `postgresql`，提升并发性能
+2. **FastAPI 后端**：如需移动端 API 或第三方系统集成，可用 FastAPI 封装数据库操作
+3. **用户管理界面**：在系统管理中增加 Web UI 管理用户账号
+4. **自动报告生成**：基于适配分析结果自动生成 Word/PDF 报告
+5. **3D 边坡可视化**：使用 PyDeck/Deck.gl 展示边坡工点三维模型
+6. **数据同步**：对接野外数据采集系统，自动入库
+7. **AI 推荐引擎**：基于历史评分数据训练产品推荐模型
+8. **BIM 集成**：导出 IFC 格式用于 BIM 设计平台
 
-1. 不同产品厚度对比柱状图
-2. 不同产品单位面积质量对比图
-3. 不同ASTM类型产品数量统计（饼图）
-4. 不同应用场景案例数量统计
-5. 不同地层对应的推荐产品等级
-6. 不同水敏性条件下的推荐厚度分布
-7. 工程案例按国家/地区分布（地图）
-8. 工程案例按年份分布（折线图）
-9. 适配评分雷达图 / 柱状图
-10. 产品—地质—场景适配桑基图 / 网络关系图
-11. 产品厚度范围图（含min/max）
-12. 主控风险分布统计
-
-## 数据标准化说明
-
-### 字段名规范
-
-- **数据库底层**: 英文 snake_case（如 `thickness_mm`, `compressive_strength_mpa`）
-- **前端显示**: 中文名称（如 `厚度_mm`, `抗压强度_MPa`）
-- **映射表**: `field_mapping` 表记录中英对应关系
-
-### 数值提取
-
-对半结构化字段（如 `≥1.1`, `8~10`, `约35–40`），同时保留原始字段和计算字段：
-- `thickness_mm`（均值）
-- `thickness_mm_min`（最小值）
-- `thickness_mm_max`（最大值）
-
-### 名称标准化
-
-- 地层名称: 统一格式 `填筑土(Qml)`, `残积层(Qel)` 等
-- 场景名称: 去除换行和多余空格
+---
 
 ## 技术栈
 
-- **Python 3.10+**
-- **Streamlit**: Web 前端框架
-- **SQLite**: 本地数据库
-- **Pandas**: 数据处理
-- **Plotly**: 交互式图表
-- **OpenPyXL**: Excel 读取
-- **Docker**: 容器化部署
+- **Python 3.10+** — 开发语言
+- **Streamlit** — Web 前端框架
+- **SQLite** — 本地数据库（可升级到 PostgreSQL）
+- **Pandas** — 数据处理
+- **Plotly** — 交互式图表
+- **OpenPyXL** — Excel 读写
+- **DDGS / Bing API / Tavily** — 联网搜索
+- **Docker** — 容器化部署
 
 ---
 
-## 🚀 三种部署方式
+## 问题反馈
 
-### 方式一：Docker 一键部署（推荐）
-
-适合：团队服务器、云服务器、NAS
-
-```bash
-# 1. 构建并启动
-docker-compose up -d
-
-# 2. 查看状态
-docker-compose ps
-
-# 3. 查看日志
-docker-compose logs -f
-
-# 4. 停止
-docker-compose down
-```
-
-访问 `http://服务器IP:8501`。
-
-**启用密码保护**：
-
-```bash
-# 设置环境变量
-export APP_PASSWORD=mypassword123
-export AUTH_MODE=single
-docker-compose up -d
-```
-
-**生产环境（带 Nginx 反向代理 + 80端口）**：
-
-```bash
-docker-compose --profile production up -d
-```
-
-访问 `http://服务器IP`（无需加端口号）。
-
----
-
-### 方式二：云服务器部署
-
-适合：阿里云、腾讯云等国内云服务器
-
-```bash
-# 1. SSH 登录服务器
-# 2. 安装 Docker
-curl -fsSL https://get.docker.com | bash
-
-# 3. 上传项目文件夹到服务器
-scp -r cement_blanket_system/ user@server:/opt/
-
-# 4. 在服务器上启动
-cd /opt/cement_blanket_system
-docker-compose up -d
-
-# 5. 配置安全组开放 8501（或 80）端口
-# 6. （可选）配置域名 DNS 解析到服务器 IP
-# 7. （可选）用 Let's Encrypt 配置 HTTPS
-```
-
----
-
-### 方式三：本地 Python 直接运行
-
-适合：个人使用、开发调试
-
-```bash
-pip install -r requirements.txt
-python import_excel.py
-streamlit run app.py
-```
-
----
-
-## 🔐 用户认证
-
-系统支持三种认证模式（通过环境变量 `AUTH_MODE` 控制）：
-
-| 模式 | 配置 | 适用 |
-|------|------|------|
-| 无密码 | `AUTH_MODE=none`（默认） | 内网可信环境 |
-| 单密码 | `AUTH_MODE=single` + `APP_PASSWORD=xxx` | 小团队共享 |
-| 多用户 | `AUTH_MODE=multi`（修改 auth.py 中用户列表） | 课题组分级管理 |
-
-启用认证后，打开系统会先显示登录页面。
-
----
-
-## 后续可扩展建议
-
-1. **移动端适配**: 使用 Streamlit 的 responsive 特性优化移动端布局
-2. **权限管理**: 添加用户登录和权限分级
-3. **AI 推荐引擎**: 基于历史评分数据训练产品推荐模型
-4. **3D 地质可视化**: 使用 PyDeck/Deck.gl 展示边坡三维模型
-5. **在线部署**: 部署到 Streamlit Cloud 或自建服务器
-6. **API 接口**: 使用 FastAPI 提供 RESTful API
-7. **实时数据同步**: 对接野外采集数据的自动入库
-8. **报告生成**: 自动生成适配分析报告（PDF/Word）
-9. **BIM 集成**: 导出 IFC 格式用于 BIM 平台
+如遇问题，请检查：
+1. `logs/system.log` 日志文件
+2. `config.yaml` 配置是否正确
+3. 数据库文件是否存在（`database/cement_blanket.db`）
+4. Python 版本是否 ≥ 3.10

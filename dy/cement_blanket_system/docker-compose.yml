@@ -2,6 +2,7 @@
 # 启动: docker-compose up -d
 # 停止: docker-compose down
 # 查看日志: docker-compose logs -f
+# 生产环境（带 Nginx）: docker-compose --profile production up -d
 
 version: "3.8"
 
@@ -10,20 +11,40 @@ services:
     build: .
     container_name: cement_blanket_db
     ports:
-      - "8501:8501"
+      - "${PORT:-8501}:8501"
     environment:
-      - PORT=8501
-      - APP_NAME=水泥毯综合数据库
+      # ── 服务器配置 ──
+      - PORT=${PORT:-8501}
+      - APP_NAME=水泥毯综合数据库与适配分析系统
       - TZ=Asia/Shanghai
-      # 可选：设置访问密码（留空则不启用认证）
-      - APP_PASSWORD=
+
+      # ── 认证配置 ──
+      # none（无认证）| single（单密码）| multi（多用户）
+      # 详见 config.yaml 中的 auth 配置
+      - AUTH_MODE=${AUTH_MODE:-none}
+      - APP_PASSWORD=${APP_PASSWORD:-}
+
+      # ── 联网查询配置 ──
+      - SEARCH_ENABLED=${SEARCH_ENABLED:-true}
+      # 搜索 API Keys（可选）
+      - BING_API_KEY=${BING_API_KEY:-}
+      - TAVILY_API_KEY=${TAVILY_API_KEY:-}
+      - SERPAPI_API_KEY=${SERPAPI_API_KEY:-}
+
+      # ── 日志配置 ──
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+
     volumes:
       # 持久化数据库（容器重启不丢失）
       - ./database:/app/database
-      # 持久化导出文件
+      # 持久化导出文件和备份
       - ./outputs:/app/outputs
-      # Excel 数据文件
+      # 持久化日志
+      - ./logs:/app/logs
+      # Excel 数据文件（只读）
       - ./data:/app/data:ro
+      # 配置文件（可修改）
+      - ./config.yaml:/app/config.yaml:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
@@ -32,7 +53,7 @@ services:
       retries: 3
       start_period: 15s
 
-  # 可选：Nginx 反向代理（生产环境推荐）
+  # 可选：Nginx 反向代理（生产环境推荐，80端口无需加端口号访问）
   nginx:
     image: nginx:alpine
     container_name: cement_blanket_nginx
@@ -45,4 +66,4 @@ services:
       - cement-blanket-app
     restart: unless-stopped
     profiles:
-      - production  # 仅在指定 --profile production 时启动
+      - production  # 仅在使用 --profile production 时启动
