@@ -7,6 +7,56 @@ import sqlite3
 import pandas as pd
 from database import get_connection
 
+# ══════════════════════════════════════════════════════════════
+# 一级场景标准化映射（5 大场景分类）
+# 将数据库中散列的 scene_level1 映射到标准化的 5 个一级场景
+# ══════════════════════════════════════════════════════════════
+LEVEL1_SCENE_MAPPING = {
+    # 缓坡防冲刷
+    "缓坡/路堤边坡表面防冲刷": "缓坡防冲刷",
+    "土堤/围堰表面防护": "缓坡防冲刷",
+    # 排水沟/截水沟/急流槽衬砌
+    "排水沟/截水沟衬砌": "排水沟/截水沟/急流槽衬砌",
+    "排水沟/急流槽衬砌": "排水沟/截水沟/急流槽衬砌",
+    "截水沟/边坡排水沟衬砌": "排水沟/截水沟/急流槽衬砌",
+    # 陆坡浅层封护
+    "陡坡明渠/暴雨溢流路径": "陆坡浅层封护",
+    # 涵洞/河岸/矿区导排修复
+    "涵洞/暗渠内衬修复": "涵洞/河岸/矿区导排修复",
+    "潮汐涵洞/水工衬砌": "涵洞/河岸/矿区导排修复",
+    "既有护坡/河岸表层修复": "涵洞/河岸/矿区导排修复",
+    "污染场地导排渠/矿区水环境控制": "涵洞/河岸/矿区导排修复",
+    "矿区污染径流导排": "涵洞/河岸/矿区导排修复",
+    # 边坡平台硬化
+    "边坡平台硬化": "边坡平台硬化",
+}
+
+# 5 个标准一级场景列表
+STANDARD_LEVEL1_SCENES = [
+    "缓坡防冲刷",
+    "排水沟/截水沟/急流槽衬砌",
+    "陆坡浅层封护",
+    "涵洞/河岸/矿区导排修复",
+    "边坡平台硬化",
+]
+
+
+def apply_level1_mapping(df, source_col="scene_level1"):
+    """
+    将场景列映射到标准化的 5 个一级场景
+    ⚠️ 直接替换原始列值，不新增列（避免与字段映射的「一级场景」列名冲突）
+
+    参数:
+        df: 包含 scene_level1 列的 DataFrame
+        source_col: 源列名
+    返回:
+        场景值已标准化替换的 DataFrame（不新增列）
+    """
+    df = df.copy()
+    if source_col in df.columns:
+        df[source_col] = df[source_col].map(LEVEL1_SCENE_MAPPING).fillna(df[source_col])
+    return df
+
 
 # ============================================================
 # 1. Dashboard 总览统计
@@ -26,11 +76,16 @@ def get_dashboard_stats():
         cursor = conn.execute(f"SELECT COUNT(*) FROM {t}")
         stats[t] = cursor.fetchone()[0]
 
-    # 按场景统计案例
-    df_scene = pd.read_sql_query(
+    # 按场景统计案例（使用标准化一级场景映射）
+    df_scene_raw = pd.read_sql_query(
         "SELECT scene_level1, COUNT(*) as cnt FROM engineering_cases GROUP BY scene_level1",
         conn
     )
+    df_scene = apply_level1_mapping(df_scene_raw)
+    # 按标准化场景汇总（apply_level1_mapping 直接替换了 scene_level1 的值）
+    df_scene = df_scene.groupby("scene_level1", as_index=False)["cnt"].sum()
+    df_scene = df_scene.sort_values("cnt", ascending=False)
+    df_scene = df_scene.rename(columns={"scene_level1": "一级场景"})
     stats["cases_by_scene"] = df_scene
 
     # 按地层类型统计
@@ -220,7 +275,7 @@ def get_all_slopes():
 
 def query_cases(country=None, year=None, scene_level1=None, scene_level2=None,
                 product_spec=None, main_problem=None, geo_base=None):
-    """按条件查询工程案例"""
+    """按条件查询工程案例（支持标准化一级场景筛选）"""
     conn = get_connection()
     sql = "SELECT * FROM engineering_cases WHERE 1=1"
     params = []
@@ -232,8 +287,16 @@ def query_cases(country=None, year=None, scene_level1=None, scene_level2=None,
         sql += " AND year LIKE ?"
         params.append(f"%{year}%")
     if scene_level1:
-        sql += " AND scene_level1 LIKE ?"
-        params.append(f"%{scene_level1}%")
+        # ⚠️ 使用标准化映射：找出映射到目标标准场景的所有原始值
+        matched_raw = [k for k, v in LEVEL1_SCENE_MAPPING.items() if v == scene_level1]
+        if matched_raw:
+            placeholders = ", ".join(["?"] * len(matched_raw))
+            sql += f" AND scene_level1 IN ({placeholders})"
+            params.extend(matched_raw)
+        else:
+            # 未在映射表中，按模糊匹配
+            sql += " AND scene_level1 LIKE ?"
+            params.append(f"%{scene_level1}%")
     if scene_level2:
         sql += " AND scene_level2 LIKE ?"
         params.append(f"%{scene_level2}%")
@@ -248,25 +311,24 @@ def query_cases(country=None, year=None, scene_level1=None, scene_level2=None,
         params.append(f"%{geo_base}%")
 
     df = pd.read_sql_query(sql, conn, params=params)
+    # 添加标准化一级场景列
+    df = apply_level1_mapping(df)
     conn.close()
     return df
 
 
 def get_all_cases():
-    """获取所有案例"""
+    """获取所有案例（含标准化一级场景列）"""
     conn = get_connection()
     df = pd.read_sql_query("SELECT * FROM engineering_cases", conn)
     conn.close()
+    df = apply_level1_mapping(df)
     return df
 
 
 def get_scene_level1_list():
-    """获取一级场景列表"""
-    conn = get_connection()
-    cursor = conn.execute("SELECT DISTINCT scene_level1 FROM engineering_cases ORDER BY scene_level1")
-    scenes = [row[0] for row in cursor.fetchall()]
-    conn.close()
-    return scenes
+    """获取标准化的一级场景列表（5 大场景）"""
+    return list(STANDARD_LEVEL1_SCENES)
 
 
 def get_countries():
@@ -509,6 +571,68 @@ def get_geology_scenario_product_link():
     df = pd.read_sql_query(sql, conn)
     conn.close()
     return df
+
+
+# ============================================================
+# 9b. 国内规范查询
+# ============================================================
+
+def query_domestic_standards(standard_code=None, standard_type=None,
+                              issuing_authority=None, related_scene=None,
+                              keyword=None):
+    """查询国内规范"""
+    conn = get_connection()
+    sql = "SELECT * FROM domestic_standards WHERE 1=1"
+    params = []
+
+    if standard_code:
+        sql += " AND standard_code LIKE ?"
+        params.append(f"%{standard_code}%")
+    if standard_type:
+        sql += " AND standard_type LIKE ?"
+        params.append(f"%{standard_type}%")
+    if issuing_authority:
+        sql += " AND issuing_authority LIKE ?"
+        params.append(f"%{issuing_authority}%")
+    if related_scene:
+        sql += " AND related_scene LIKE ?"
+        params.append(f"%{related_scene}%")
+    if keyword:
+        sql += " AND (standard_name LIKE ? OR key_content LIKE ? OR search_keyword LIKE ?)"
+        params.extend([f"%{keyword}%"] * 3)
+
+    sql += " ORDER BY standard_code"
+    try:
+        df = pd.read_sql_query(sql, conn, params=params)
+    except Exception:
+        df = pd.DataFrame()
+    conn.close()
+    return df
+
+
+def get_all_domestic_standards():
+    """获取所有国内规范"""
+    conn = get_connection()
+    try:
+        df = pd.read_sql_query("SELECT * FROM domestic_standards ORDER BY standard_code", conn)
+    except Exception:
+        df = pd.DataFrame()
+    conn.close()
+    return df
+
+
+def get_domestic_standard_types():
+    """获取规范类型列表"""
+    conn = get_connection()
+    try:
+        cursor = conn.execute(
+            "SELECT DISTINCT standard_type FROM domestic_standards ORDER BY standard_type"
+        )
+        types = [row[0] for row in cursor.fetchall()]
+    except Exception:
+        types = []
+    conn.close()
+    return types
 
 
 def search_global(keyword):

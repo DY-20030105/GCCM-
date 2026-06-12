@@ -21,15 +21,26 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 # ── 加载配置 ──
 from config import (
-    SYSTEM_NAME, SYSTEM_VERSION, DB_PATH, AUTH_MODE, APP_PASSWORD,
+    SYSTEM_NAME, SYSTEM_VERSION, AUTH_MODE, APP_PASSWORD,
     SESSION_TIMEOUT, SEARCH_ENABLED, LOG_LEVEL,
 )
-from database import get_connection, DB_PATH
+from database import get_connection
+# 注意: DB_PATH 统一使用 config.py 中的定义（支持 config.yaml 自定义路径）
+# database.py 也从 config.py 导入 DB_PATH，确保路径一致
+from config import DB_PATH
 from data_cleaning import get_field_mapping_dict
 from online_search import (
     search_cement_blanket_online, search_astm_standards,
     search_papers, search_web, check_latest_info, check_connectivity,
     get_search_status, get_connectivity_status_text,
+    search_local_database,
+)
+from modules.domestic_standard_search import (
+    get_quick_entries, get_entry_by_name,
+    search_local_standards_and_references,
+    run_domestic_standard_search,
+    save_domestic_standards,
+    append_standards_to_references,
 )
 from queries import (
     get_dashboard_stats,
@@ -67,6 +78,52 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+# ⭐ 注入自定义 CSS（中文字体优化）
+def inject_custom_css():
+    """注入全局自定义样式 — 使用 session_state 保证只注入一次，避免 DOM 冲突"""
+    if st.session_state.get("_css_injected", False):
+        return
+    st.session_state["_css_injected"] = True
+    st.html("""
+    <style>
+    /* ── 全局中文字体优化 ── */
+    html, body, [class*="css"] {
+        font-family: "Microsoft YaHei", "微软雅黑", "PingFang SC", "苹方",
+                     "Noto Sans SC", "SimHei", "黑体", "Segoe UI", sans-serif;
+    }
+
+    /* ── 表格中文优化 ── */
+    [data-testid="stDataFrame"] table,
+    [data-testid="stTable"] table {
+        font-family: "Microsoft YaHei", "SimHei", sans-serif;
+    }
+
+    /* ── 代码块字体（等宽） ── */
+    code, pre, .stCodeBlock {
+        font-family: "Cascadia Code", "Fira Code", "Consolas",
+                     "Microsoft YaHei", monospace;
+    }
+
+    /* ── 侧边栏优化 ── */
+    [data-testid="stSidebar"] {
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+
+    /* ── 按钮文字居中 ── */
+    button {
+        font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    }
+
+    /* ── Markdown 中文排版优化 ── */
+    .stMarkdown {
+        font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    }
+    </style>
+    """)
+
+# 注意：不在此处调用 inject_custom_css()，改为在 main() 中认证通过后调用
+# 这样可以避免 st.rerun() 导致的 DOM removeChild 冲突
 
 # ── 字段映射（中文显示） ──
 FIELD_MAP = get_field_mapping_dict()
@@ -262,7 +319,7 @@ def sidebar_nav():
 
     # 管理员专属菜单
     admin_pages = {
-        "✏️ 数据编辑管理": "data_editor",
+        "✏️ 数据库实时维护": "data_editor",
         "⚙️ 系统管理": "system_admin",
     }
 
@@ -962,11 +1019,16 @@ def page_online():
     st.markdown("---")
 
     # 搜索区域
+    # ⚠️ 使用 _pending 键中转，解决 Streamlit widget key 不可直接修改的限制
+    if "_pending_online_query" not in st.session_state:
+        st.session_state["_pending_online_query"] = ""
+
     col1, col2 = st.columns([3, 1])
     with col1:
         query = st.text_input(
             "🔍 输入检索关键词",
             placeholder="如: slope protection, 边坡防护, GCCM durability, ASTM standard...",
+            value=st.session_state["_pending_online_query"],
             key="online_query"
         )
     with col2:
@@ -977,9 +1039,16 @@ def page_online():
             key="search_type"
         )
 
-    if st.button("🔍 开始联网检索", type="primary", use_container_width=True) and query:
+    # 消费 pending 查询值后清空，避免重复触发
+    if st.session_state["_pending_online_query"]:
+        actual_query = st.session_state["_pending_online_query"]
+        st.session_state["_pending_online_query"] = ""
+    else:
+        actual_query = query
+
+    if st.button("🔍 开始联网检索", type="primary", use_container_width=True) and actual_query:
         with st.spinner("正在联网检索中，请稍候..."):
-            results = search_cement_blanket_online(query, search_type=search_type)
+            results = search_cement_blanket_online(actual_query, search_type=search_type)
 
         # ── 显示结果 ──
         total = sum(len(v) for v in results.values())
@@ -1038,8 +1107,182 @@ def page_online():
     for i, (label, q) in enumerate(quick_topics):
         with q_cols[i % 3]:
             if st.button(f"🔍 {label}", key=f"quick_{i}", use_container_width=True):
-                st.session_state["online_query"] = q
+                # ⚠️ 写入中转键 _pending_online_query，由 text_input 的 value 参数消费
+                st.session_state["_pending_online_query"] = q
                 st.rerun()
+
+    # ── 中国国内规范快速入口 ──
+    st.markdown("---")
+    st.subheader("📏 中国国内规范快速入口")
+    st.markdown(
+        "点击以下入口自动检索国内相关规范、标准和施工工法。"
+        "优先查询本地数据库，启用联网时可在线更新规范库。"
+    )
+
+    # 加载快速入口配置
+    quick_entries = get_quick_entries()
+
+    # ── 顶部：搜索模式切换 ──
+    col_mode1, col_mode2, col_mode3 = st.columns([2, 2, 2])
+    with col_mode1:
+        search_mode = st.radio(
+            "📡 检索模式",
+            ["仅本地数据库", "本地 + 联网查询"],
+            key="domestic_search_mode",
+            horizontal=True,
+        )
+    with col_mode2:
+        st.caption(
+            "**仅本地数据库**：查询已存储的国内规范\n\n"
+            "**本地 + 联网查询**：联网检索并自动更新本地规范库"
+        )
+    with col_mode3:
+        # 显示本地库状态
+        try:
+            from queries import get_all_domestic_standards
+            local_count = len(get_all_domestic_standards())
+            st.metric("本地规范记录数", local_count)
+        except Exception:
+            st.metric("本地规范记录数", "—")
+
+    # ── 快速入口按钮区 ──
+    # 使用两列布局，每列放6个入口（共13个）
+    st.markdown("**点击快速入口开始检索：**")
+
+    half = (len(quick_entries) + 1) // 2  # 上取整分成两列
+    col_left, col_right = st.columns(2)
+
+    # 左侧列
+    with col_left:
+        for entry in quick_entries[:half]:
+            btn_label = f"📐 {entry['name']}"
+            if st.button(btn_label, key=f"dom_quick_{entry['name']}", use_container_width=True):
+                st.session_state["_domestic_entry"] = entry
+                st.session_state["_domestic_search_triggered"] = True
+                st.rerun()
+
+    # 右侧列
+    with col_right:
+        for entry in quick_entries[half:]:
+            btn_label = f"📐 {entry['name']}"
+            if st.button(btn_label, key=f"dom_quick_{entry['name']}", use_container_width=True):
+                st.session_state["_domestic_entry"] = entry
+                st.session_state["_domestic_search_triggered"] = True
+                st.rerun()
+
+    # ── 处理快速入口点击 ──
+    if st.session_state.get("_domestic_search_triggered"):
+        entry = st.session_state.get("_domestic_entry")
+        if entry:
+            st.markdown("---")
+            st.markdown(f"### 📐 {entry['name']}")
+            st.markdown(f"**检索关键词**: {'、'.join(entry['keywords'])}")
+
+            enable_online = ("联网" in search_mode)
+            online_available = check_connectivity() if enable_online else False
+
+            # 显示数据来源状态
+            if enable_online:
+                if online_available:
+                    st.info("🌐 **数据来源：本地 + 联网查询** — 正在检索规范信息...")
+                else:
+                    st.warning("⚠️ 联网查询失败，已显示本地数据库结果")
+            else:
+                st.info("📋 **数据来源：本地数据库**")
+
+            with st.spinner("正在检索规范信息..."):
+                result = run_domestic_standard_search(
+                    keywords=entry["keywords"],
+                    save_to_db=(enable_online and online_available),
+                )
+
+            # ── 显示国内规范结果 ──
+            local_standards = result.get("local_standards", [])
+            local_refs = result.get("local_references", [])
+            online_standards = result.get("online_standards", [])
+
+            st.markdown(f"**数据来源**: {result.get('data_source', '本地数据库')}")
+            if result.get("message"):
+                st.caption(result["message"])
+
+            # 新增/更新统计
+            if result.get("inserted", 0) > 0 or result.get("updated", 0) > 0:
+                st.success(
+                    f"数据库更新: 新增 {result.get('inserted', 0)} 条, "
+                    f"更新 {result.get('updated', 0)} 条"
+                )
+
+            # ── Tab 切换显示结果 ──
+            tab_labels = ["📋 国内规范标准库"]
+            tab_contents = [local_standards]
+
+            if local_refs:
+                tab_labels.append("📚 参考文献/规范条目")
+                tab_contents.append(local_refs)
+            if online_standards:
+                tab_labels.append("🌐 联网检索结果")
+                tab_contents.append(online_standards)
+
+            tabs = st.tabs(tab_labels)
+            for tab, data, label in zip(tabs, tab_contents, tab_labels):
+                with tab:
+                    if not data:
+                        st.info(f"暂无{label.replace('📋 ', '').replace('📚 ', '').replace('🌐 ', '')}数据。"
+                                f"请先通过联网查询获取规范信息。")
+                        continue
+
+                    # 转换为 DataFrame 展示
+                    st.markdown(f"**共 {len(data)} 条记录**")
+
+                    if isinstance(data, list) and len(data) > 0 and isinstance(data[0], dict):
+                        df_show = pd.DataFrame(data)
+
+                        # 选择要展示的关键列
+                        key_cols = []
+                        for c in ["standard_code", "standard_name", "standard_type",
+                                    "issuing_authority", "related_scene",
+                                    "verification_status", "source_url"]:
+                            if c in df_show.columns:
+                                key_cols.append(c)
+                        if not key_cols:
+                            key_cols = list(df_show.columns[:8])
+
+                        df_display = df_show[key_cols]
+                        st.dataframe(df_display, use_container_width=True)
+
+                        # 导出按钮
+                        col_export1, col_export2 = st.columns(2)
+                        with col_export1:
+                            export_button(df_show, f"国内规范_{entry['name']}")
+                        with col_export2:
+                            export_excel_button(df_show, f"国内规范_{entry['name']}")
+
+                        # 展开查看详情
+                        with st.expander("📌 查看完整字段详情", expanded=False):
+                            for i, std in enumerate(data[:10]):  # 最多显示10条
+                                st.markdown(f"**{i + 1}. {std.get('standard_code', '?')} {std.get('standard_name', '?')}**")
+                                st.markdown(f"- 类型: {std.get('standard_type', '')} | "
+                                           f"发布单位: {std.get('issuing_authority', '')}")
+                                st.markdown(f"- 发布日期: {std.get('issue_date', '')} | "
+                                           f"实施日期: {std.get('implementation_date', '')}")
+                                st.markdown(f"- 适用范围: {std.get('applicable_scope', '')}")
+                                st.markdown(f"- 关联场景: {std.get('related_scene', '')} | "
+                                           f"关联风险: {std.get('related_risk', '')}")
+                                st.markdown(f"- 关键内容: {std.get('key_content', '')[:300]}")
+                                st.markdown(f"- 来源: {std.get('source_url', '')}")
+                                st.markdown(f"- 核实状态: {std.get('verification_status', '')} | "
+                                           f"检索时间: {std.get('search_time', '')}")
+                                st.markdown(f"- 备注: {std.get('remarks', '')}")
+                                st.divider()
+
+                        if len(data) > 10:
+                            st.caption(f"共 {len(data)} 条，仅显示前 10 条详情")
+
+                    else:
+                        st.dataframe(pd.DataFrame(data) if data else pd.DataFrame(), use_container_width=True)
+
+            # 清除触发标志
+            st.session_state["_domestic_search_triggered"] = False
 
     # ── 已知标准库（离线也可用） ──
     st.markdown("---")
@@ -1107,8 +1350,8 @@ def page_search():
 # 页面12: 数据编辑管理（管理员专用）
 # ============================================================
 def page_data_editor():
-    st.title("✏️ 数据编辑管理")
-    st.markdown("**在线维护数据库内容** — 支持新增、修改、删除记录，导入导出 Excel。")
+    st.title("✏️ 数据库实时维护")
+    st.markdown("**在线维护数据库内容** — 支持新增、修改、批量删除、导入导出。")
 
     if not is_admin():
         st.warning("⚠️ 您没有数据编辑权限。请联系管理员获取编辑权限。")
@@ -1123,6 +1366,7 @@ def page_data_editor():
         get_all_table_names, get_table_meta, get_table_data,
         insert_record, update_record, delete_record,
         get_primary_key_values, get_dropdown_options,
+        batch_delete_records, get_table_schema, get_table_row_count,
     )
     from modules.import_export import (
         import_single_table_from_excel, export_single_table_to_excel,
@@ -1134,63 +1378,78 @@ def page_data_editor():
     table_names = get_all_table_names()
     table_labels = {t: get_table_meta(t)["name_zh"] for t in table_names}
 
-    selected_table = st.selectbox(
-        "选择要编辑的数据表",
-        table_names,
-        format_func=lambda t: f"{table_labels[t]} ({t})",
-        key="editor_table_select"
-    )
+    # 表选择 + 表信息一栏
+    col_sel, col_info, col_count = st.columns([3, 2, 1])
+    with col_sel:
+        selected_table = st.selectbox(
+            "选择要维护的数据表",
+            table_names,
+            format_func=lambda t: f"{table_labels[t]} ({t})",
+            key="editor_table_select"
+        )
+    with col_info:
+        meta = get_table_meta(selected_table) if selected_table else {}
+        pk = meta.get("pk", "")
+        name_zh = meta.get("name_zh", selected_table)
+        st.caption(f"主键: {pk or 'rowid'}")
+    with col_count:
+        if selected_table:
+            count = get_table_row_count(selected_table)
+            st.metric("记录数", count)
 
     if not selected_table:
         return
 
+    # ── 重新获取 meta ──
     meta = get_table_meta(selected_table)
     pk = meta.get("pk", "")
     name_zh = meta.get("name_zh", selected_table)
 
-    # ── 表信息 ──
-    info = get_table_info_for_display()
-    current_info = next((i for i in info if i["数据库表名"] == selected_table), {})
-    st.caption(f"表名: {selected_table} | 主键: {pk} | 记录数: {current_info.get('记录数', '?')}")
+    # ── 四个 Tab ──
+    tab_view, tab_add, tab_batch, tab_import = st.tabs([
+        "📋 查看与编辑", "➕ 新增记录", "🗑️ 批量删除", "📥 导入导出"
+    ])
 
-    # ── 三个 Tab: 查看/编辑 | 新增记录 | 导入导出 ──
-    tab_view, tab_add, tab_import = st.tabs(["📋 查看与编辑", "➕ 新增记录", "📥 导入导出"])
-
-    # ── Tab 1: 查看与编辑 ──
+    # ================================================================
+    # Tab 1: 查看与编辑
+    # ================================================================
     with tab_view:
         df = get_table_data(selected_table)
         if len(df) > 0:
-            st.markdown(f"**共 {len(df)} 条记录** — 可直接在表格中编辑或删除")
+            st.markdown(f"**共 {len(df)} 条记录** — 可在表格中直接编辑")
 
             # 使用 st.data_editor 实现表格内编辑
             edited_df = st.data_editor(
                 df,
-                num_rows="dynamic",  # 允许动态添加行
+                num_rows="dynamic",
                 use_container_width=True,
                 hide_index=True,
                 column_config={
-                    pk: st.column_config.TextColumn(pk, disabled=True),  # 主键不可编辑
-                },
+                    pk: st.column_config.TextColumn(pk, disabled=True),
+                } if pk else {},
                 key=f"editor_{selected_table}"
             )
 
             # 保存修改按钮
-            col_save, col_del, col_space = st.columns([1, 1, 4])
+            col_save, col_space = st.columns([1, 4])
             with col_save:
                 if st.button("💾 保存修改", type="primary", key=f"save_{selected_table}"):
                     changes_made = 0
                     errors = []
-                    # 比较原始数据与编辑后数据
                     for idx, row in edited_df.iterrows():
-                        pk_val = row.get(pk)
+                        pk_val = row.get(pk) if pk else None
                         if pk_val is None or (isinstance(pk_val, float) and pd.isna(pk_val)):
                             # 新行（无主键值）→ 新增
-                            data_dict = {c: row[c] for c in meta["columns"] if c in edited_df.columns and not pd.isna(row[c])}
-                            success, msg = insert_record(selected_table, data_dict)
-                            if success:
-                                changes_made += 1
-                            else:
-                                errors.append(msg)
+                            data_dict = {
+                                c: row[c] for c in meta["columns"]
+                                if c in edited_df.columns and not pd.isna(row[c])
+                            }
+                            if data_dict:
+                                success, msg = insert_record(selected_table, data_dict)
+                                if success:
+                                    changes_made += 1
+                                else:
+                                    errors.append(msg)
                         else:
                             # 已有主键 → 检查是否被修改
                             if idx < len(df):
@@ -1200,7 +1459,8 @@ def page_data_editor():
                                     if c in edited_df.columns:
                                         new_val = row[c]
                                         old_val = orig_row.get(c) if c in df.columns else None
-                                        if str(new_val) != str(old_val) and not (pd.isna(new_val) and pd.isna(old_val)):
+                                        if (str(new_val) != str(old_val)
+                                                and not (pd.isna(new_val) and pd.isna(old_val))):
                                             data_dict[c] = new_val if not pd.isna(new_val) else None
                                 if data_dict:
                                     success, msg = update_record(selected_table, pk_val, data_dict)
@@ -1210,7 +1470,8 @@ def page_data_editor():
                                         errors.append(msg)
 
                     if changes_made > 0:
-                        st.success(f"✅ 已保存 {changes_made} 处修改")
+                        st.cache_data.clear()
+                        st.success(f"✅ 已保存 {changes_made} 处修改，缓存已刷新")
                         st.rerun()
                     if errors:
                         for e in errors[:5]:
@@ -1218,15 +1479,29 @@ def page_data_editor():
                     if changes_made == 0 and not errors:
                         st.info("没有检测到修改。")
 
-            # 删除功能
-            with col_del:
-                st.subheader("🗑️ 删除记录")
+            # ── 单条删除（独立区域）──
+            st.markdown("---")
+            st.markdown("### 🗑️ 单条删除")
+            col_del1, col_del2, col_del3 = st.columns([3, 1, 2])
+            with col_del1:
                 pk_values = get_primary_key_values(selected_table)
-                del_target = st.selectbox("选择要删除的记录", ["— 请选择 —"] + pk_values, key=f"del_{selected_table}")
+                pk_list = pk_values if pk_values else (
+                    [str(i) for i in range(len(df))] if not pk else []
+                )
+                del_target = st.selectbox(
+                    f"选择 {pk or '行号'} 删除",
+                    ["— 请选择 —"] + pk_list,
+                    key=f"del_{selected_table}"
+                )
+            with col_del2:
                 if del_target and del_target != "— 请选择 —":
-                    if st.button(f"⚠️ 确认删除 {del_target}", type="secondary", key=f"del_confirm_{selected_table}"):
+                    st.warning(f"⚠️ 将删除: {del_target}")
+            with col_del3:
+                if del_target and del_target != "— 请选择 —":
+                    if st.button("确认删除", type="secondary", key=f"del_confirm_{selected_table}"):
                         success, msg = delete_record(selected_table, del_target)
                         if success:
+                            st.cache_data.clear()
                             st.success(msg)
                             st.rerun()
                         else:
@@ -1234,7 +1509,9 @@ def page_data_editor():
         else:
             st.info(f"「{name_zh}」当前无数据，请先导入 Excel 或新增记录。")
 
-    # ── Tab 2: 新增记录 ──
+    # ================================================================
+    # Tab 2: 新增记录
+    # ================================================================
     with tab_add:
         st.subheader(f"➕ 新增记录 — {name_zh}")
         st.markdown("填写以下表单新增一条记录。标记 * 的为必填字段。")
@@ -1242,16 +1519,14 @@ def page_data_editor():
         with st.form(key=f"add_form_{selected_table}"):
             new_data = {}
             cols = meta.get("columns", [])
-            pk_idx = cols.index(pk) if pk in cols else 0
 
-            # 分两列显示
             col_a, col_b = st.columns(2)
             for i, col_name in enumerate(cols):
                 with col_a if i % 2 == 0 else col_b:
-                    # 检查是否为下拉字段
                     dropdown_options = get_dropdown_options(selected_table, col_name)
-                    is_required = col_name == pk or col_name in ["product_id", "case_id", "strata_id", "slope_id"]
-
+                    is_required = (col_name == pk
+                                   or col_name in ["product_id", "case_id", "strata_id",
+                                                    "slope_id", "ref_id", "standard_id"])
                     label = f"{col_name}{' *' if is_required else ''}"
 
                     if dropdown_options:
@@ -1271,52 +1546,232 @@ def page_data_editor():
                 else:
                     success, msg = insert_record(selected_table, new_data)
                     if success:
+                        st.cache_data.clear()
                         st.success(msg)
                         st.rerun()
                     else:
                         st.error(msg)
 
-    # ── Tab 3: 导入导出 ──
+    # ================================================================
+    # Tab 3: 批量删除
+    # ================================================================
+    with tab_batch:
+        st.subheader("🗑️ 批量删除")
+        st.markdown(
+            "勾选要删除的记录，点击下方的批量删除按钮。**删除操作不可撤销**，系统会自动备份。"
+        )
+
+        df = get_table_data(selected_table)
+        if len(df) == 0:
+            st.info(f"「{name_zh}」当前无数据")
+        else:
+            # ── 添加选择列 ──
+            df_with_select = df.copy()
+            df_with_select.insert(0, "_selected", False)
+
+            # 可编辑的选择表格
+            edited_select = st.data_editor(
+                df_with_select,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "_selected": st.column_config.CheckboxColumn(
+                        "选择",
+                        help="勾选要批量删除的记录",
+                        default=False,
+                    ),
+                },
+                key=f"batch_del_{selected_table}",
+                disabled=[c for c in df_with_select.columns if c != "_selected"],
+            )
+
+            # 统计已选
+            selected_mask = edited_select["_selected"].astype(bool)
+            selected_count = selected_mask.sum()
+
+            st.markdown(f"**已选择: {selected_count} 条记录**")
+
+            if selected_count > 0:
+                # 显示选中记录
+                with st.expander("📋 查看选中记录", expanded=False):
+                    selected_rows = edited_select[selected_mask].drop(columns=["_selected"])
+                    st.dataframe(selected_rows, use_container_width=True)
+
+                # 批量删除按钮 + 二次确认
+                st.warning(f"⚠️ 即将删除 {selected_count} 条记录，此操作不可撤销！")
+                st.caption("删除前系统会自动备份数据库。")
+
+                col_confirm, col_cancel = st.columns([1, 3])
+                with col_confirm:
+                    if st.button(f"⚠️ 确认批量删除 {selected_count} 条",
+                                 type="secondary", key=f"batch_del_btn_{selected_table}"):
+                        # 提取主键值
+                        if pk and pk in edited_select.columns:
+                            pk_list = edited_select.loc[selected_mask, pk].astype(str).tolist()
+                        else:
+                            # 无主键，使用 rowid（通过索引位置匹配）
+                            original_indices = df.index[selected_mask[df.index].values]
+                            pk_list = []
+                            conn = get_connection()
+                            cursor = conn.execute(
+                                f"SELECT rowid FROM {selected_table} ORDER BY rowid"
+                            )
+                            all_rows = [r[0] for r in cursor.fetchall()]
+                            conn.close()
+                            for i in original_indices:
+                                if i < len(all_rows):
+                                    pk_list.append(str(all_rows[i]))
+                            if not pk_list:
+                                st.error("无法定位要删除的记录，请使用其他方式删除。")
+                                st.stop()
+
+                        with st.spinner("正在批量删除..."):
+                            deleted, fail, errors = batch_delete_records(
+                                selected_table, pk_list, backup_first=True
+                            )
+
+                        if deleted > 0:
+                            st.cache_data.clear()
+                            st.success(f"✅ 成功删除 {deleted} 条记录，缓存已刷新")
+                            st.rerun()
+                        if fail > 0:
+                            for e in errors:
+                                st.error(e)
+                with col_cancel:
+                    st.caption("点击左侧按钮确认删除，或取消勾选后刷新页面。")
+
+    # ================================================================
+    # Tab 4: 导入导出
+    # ================================================================
     with tab_import:
         st.subheader("📥 导入导出")
 
-        col_imp, col_exp = st.columns(2)
+        # ── 导入区域 ──
+        st.markdown("### 📤 文件导入")
+        st.markdown("支持 **Excel (.xlsx, .xls)** 和 **CSV (.csv)** 文件")
 
-        with col_imp:
-            st.markdown("**📤 从 Excel 导入**")
-            uploaded_file = st.file_uploader(
-                f"上传 Excel 文件导入到「{name_zh}」",
-                type=["xlsx", "xls"],
-                key=f"upload_{selected_table}"
+        uploaded_file = st.file_uploader(
+            f"上传文件导入到「{name_zh}」",
+            type=["xlsx", "xls", "csv"],
+            key=f"upload_{selected_table}"
+        )
+
+        if uploaded_file is not None:
+            filename = getattr(uploaded_file, 'name', 'unknown')
+            is_csv = filename.lower().endswith('.csv')
+
+            # 导入模式
+            import_mode = st.radio(
+                "📌 导入模式",
+                ["append", "replace"],
+                format_func=lambda x: "➕ 追加到已有数据" if x == "append" else "🔄 覆盖替换（先清除旧数据）",
+                key=f"import_mode_{selected_table}",
+                horizontal=True,
             )
-            if uploaded_file is not None:
-                # 让用户选择 sheet
+            if import_mode == "replace":
+                st.warning(
+                    "⚠️ 覆盖模式将先删除表中所有现有数据再导入。"
+                    "建议先在「批量删除」Tab 查看当前数据。导入前系统会**自动备份数据库**。"
+                )
+
+            # Sheet 选择（非 CSV）
+            sheet_sel = ""
+            if not is_csv:
                 try:
                     xl = pd.ExcelFile(uploaded_file)
                     sheets = xl.sheet_names
-                    sheet_sel = st.selectbox("选择 Sheet", sheets, key=f"sheet_{selected_table}")
-
-                    if st.button("🚀 开始导入", type="primary", key=f"import_btn_{selected_table}"):
-                        with st.spinner("正在导入..."):
-                            success, fail, errors = import_single_table_from_excel(
-                                uploaded_file, sheet_sel, selected_table
-                            )
-                        if success > 0:
-                            st.success(f"✅ 成功导入 {success} 条记录")
-                        if fail > 0:
-                            st.warning(f"⚠️ {fail} 条记录导入失败")
-                            for e in errors[:5]:
-                                st.caption(e)
-                        if success > 0:
-                            st.rerun()
+                    sheet_sel = st.selectbox(
+                        "选择 Sheet", sheets, key=f"sheet_{selected_table}"
+                    )
                 except Exception as e:
                     st.error(f"读取 Excel 失败: {e}")
+                    st.stop()
 
-        with col_exp:
-            st.markdown("**📥 导出当前表**")
+            # ── 数据预览 ──
+            if st.button("👁️ 预览数据", key=f"preview_{selected_table}"):
+                try:
+                    if is_csv:
+                        preview_df = pd.read_csv(uploaded_file)
+                    else:
+                        preview_df = pd.read_excel(uploaded_file, sheet_name=sheet_sel)
+
+                    st.markdown(f"**预览（前 10 行）**: {len(preview_df)} 行 × {len(preview_df.columns)} 列")
+                    st.markdown(f"**原始字段**: {list(preview_df.columns)}")
+                    st.dataframe(preview_df.head(10), use_container_width=True)
+
+                    # 清洗后字段预览
+                    from data_cleaning import clean_column_names
+                    cleaned_cols, drops = clean_column_names(list(preview_df.columns))
+                    valid_cols = [c for i, c in enumerate(cleaned_cols) if i not in drops]
+                    st.markdown(f"**清洗后字段**: {valid_cols}")
+                    if drops:
+                        st.caption(f"将删除无效列: {[preview_df.columns[i] for i in drops if i < len(preview_df.columns)]}")
+
+                    # 字段映射预览
+                    from modules.import_export import _map_columns_to_db_table
+                    preview_clean = preview_df.copy()
+                    preview_clean.columns = valid_cols
+                    _, mapping_report = _map_columns_to_db_table(preview_clean, selected_table)
+                    if mapping_report.get("mapped"):
+                        st.markdown("**字段映射（中文→英文DB列）**:")
+                        for zh, en in mapping_report["mapped"].items():
+                            st.caption(f"  {zh} → {en}")
+                    if mapping_report.get("unmapped"):
+                        st.warning(f"⚠️ 以下字段无法映射到数据库，将被丢弃: {mapping_report['unmapped']}")
+
+                except Exception as e:
+                    st.error(f"预览失败: {e}")
+
+            # ── 执行导入 ──
+            if st.button("🚀 开始导入", type="primary", key=f"import_btn_{selected_table}"):
+                with st.spinner("🔒 安全导入模式：备份 → 清洗 → 字段映射 → 事务导入..."):
+                    if is_csv:
+                        success, fail, errors, rinfo = import_single_table_from_excel(
+                            uploaded_file, "", selected_table, import_mode=import_mode
+                        )
+                    else:
+                        success, fail, errors, rinfo = import_single_table_from_excel(
+                            uploaded_file, sheet_sel, selected_table, import_mode=import_mode
+                        )
+
+                # ── 显示结果 ──
+                if success > 0:
+                    st.cache_data.clear()
+                    st.success(f"✅ 成功导入 {success} 条记录，缓存已刷新")
+
+                    # 导入详情
+                    with st.expander("📊 导入详情", expanded=True):
+                        st.markdown(f"- **目标表**: {selected_table} ({name_zh})")
+                        st.markdown(f"- **导入模式**: {'追加' if import_mode == 'append' else '覆盖'}")
+                        st.markdown(f"- **成功/失败**: {success} / {fail}")
+                        if rinfo.get("fields_before"):
+                            st.markdown(f"- **原始字段**: {rinfo['fields_before']}")
+                        if rinfo.get("fields_after"):
+                            st.markdown(f"- **清洗后字段**: {rinfo['fields_after']}")
+                        if rinfo.get("fields_mapped"):
+                            st.markdown(f"- **映射后字段（写入DB）**: {rinfo['fields_mapped']}")
+                        if rinfo.get("fields_unmapped"):
+                            st.caption(f"未映射（已丢弃）: {rinfo['fields_unmapped']}")
+                        if rinfo.get("warnings"):
+                            for w in rinfo["warnings"]:
+                                st.caption(w)
+                        if rinfo.get("backup_path"):
+                            st.caption(f"备份: {rinfo['backup_path']}")
+
+                if fail > 0:
+                    st.error(f"❌ {fail} 条记录导入失败")
+                    for e in errors[:5]:
+                        st.error(e)
+
+                if success > 0:
+                    st.rerun()
+
+        # ── 导出区域 ──
+        st.markdown("---")
+        st.markdown("### 📥 导出当前表")
+        col_exp1, col_exp2 = st.columns(2)
+        with col_exp1:
             excel_data = export_single_table_to_excel(selected_table)
-            csv_data = export_single_table_to_csv(selected_table)
-
             if excel_data:
                 st.download_button(
                     label=f"📥 导出 {name_zh}.xlsx",
@@ -1325,6 +1780,8 @@ def page_data_editor():
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     key=f"export_excel_{selected_table}"
                 )
+        with col_exp2:
+            csv_data = export_single_table_to_csv(selected_table)
             if csv_data:
                 st.download_button(
                     label=f"📥 导出 {name_zh}.csv",
@@ -1334,19 +1791,32 @@ def page_data_editor():
                     key=f"export_csv_{selected_table}"
                 )
 
-            # 数据库整体导出
-            st.markdown("---")
-            st.markdown("**📦 导出全部数据库**")
-            from modules.import_export import export_db_to_excel
-            success, msg, data = export_db_to_excel()
-            if success:
-                st.download_button(
-                    label="📦 下载完整数据库 (Excel)",
-                    data=data,
-                    file_name=f"水泥毯数据库_完整导出_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    key="export_full_db"
-                )
+        # 数据库整体导出
+        st.markdown("---")
+        st.markdown("**📦 导出全部数据库**")
+        from modules.import_export import export_db_to_excel
+        success, msg, data = export_db_to_excel()
+        if success:
+            st.download_button(
+                label="📦 下载完整数据库 (Excel)",
+                data=data,
+                file_name=f"水泥毯数据库_完整导出_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="export_full_db"
+            )
+
+    # ── 页脚：最近操作日志 ──
+    st.markdown("---")
+    st.subheader("📋 最近数据库操作日志")
+    try:
+        from modules.utils import get_recent_db_ops
+        ops = get_recent_db_ops(10)
+        if ops:
+            st.code("".join(ops), language="log")
+        else:
+            st.caption("暂无操作日志记录（logs/database_ops.log）")
+    except Exception:
+        st.caption("日志模块加载中...")
 
 
 # ============================================================
@@ -1456,11 +1926,56 @@ def page_system_admin():
                 tmp_path = tmp.name
 
             if st.button("🚀 开始批量导入", type="primary", key="bulk_import"):
-                from modules.import_export import import_excel_to_db
-                with st.spinner("正在导入数据..."):
-                    total_success, total_fail, report = import_excel_to_db(tmp_path)
+                from modules.import_export import import_single_table_from_excel, SHEET_TABLE_MAP
+                from modules.db import TABLE_META
 
-                st.success(f"✅ 成功: {total_success} 条, 失败: {total_fail} 条")
+                with st.spinner("🔒 安全导入：备份 → 清洗 → 字段映射 → 事务导入..."):
+                    xl = pd.ExcelFile(tmp_path)
+                    available_sheets = xl.sheet_names
+
+                    total_success = 0
+                    total_fail = 0
+                    report = {}
+
+                    for sheet_name, table_name in SHEET_TABLE_MAP.items():
+                        if sheet_name not in available_sheets:
+                            report[sheet_name] = {"表名": table_name, "状态": "Sheet 不存在，已跳过"}
+                            continue
+
+                        name_zh = TABLE_META.get(table_name, {}).get("name_zh", table_name)
+
+                        try:
+                            s, f, errs, rinfo = import_single_table_from_excel(
+                                tmp_path, sheet_name, table_name, import_mode="replace"
+                            )
+                            total_success += s
+                            total_fail += f
+
+                            if f > 0:
+                                report[sheet_name] = {
+                                    "表名": name_zh,
+                                    "状态": f"❌ 失败 ({f} 条)",
+                                    "成功": s, "失败": f,
+                                    "错误": errs[:3],
+                                    "映射字段": rinfo.get("fields_mapped", []),
+                                }
+                            else:
+                                report[sheet_name] = {
+                                    "表名": name_zh,
+                                    "状态": f"✅ 导入 {s} 条",
+                                    "成功": s, "失败": 0,
+                                    "映射字段": rinfo.get("fields_mapped", []),
+                                }
+                        except Exception as e:
+                            total_fail += 1
+                            report[sheet_name] = {
+                                "表名": name_zh,
+                                "状态": f"❌ 异常: {str(e)[:200]}",
+                                "成功": 0, "失败": 0,
+                            }
+
+                st.cache_data.clear()
+                st.success(f"✅ 成功: {total_success} 条, 失败: {total_fail} 条，缓存已刷新")
 
                 # 详细报告
                 for sheet, info in report.items():
@@ -1552,6 +2067,9 @@ def main():
     if not check_auth():
         st.stop()
 
+    # ⭐ 认证通过后注入 CSS（只执行一次，避免 DOM removeChild 冲突）
+    inject_custom_css()
+
     page = sidebar_nav()
 
     # 路由到对应页面
@@ -1571,8 +2089,13 @@ def main():
         "system_admin": page_system_admin,
     }
 
-    if page in page_funcs:
-        page_funcs[page]()
+    try:
+        if page in page_funcs:
+            page_funcs[page]()
+    except Exception as e:
+        logger.error(f"页面 {page} 渲染异常: {e}", exc_info=True)
+        st.error(f"⚠️ 页面加载异常: {str(e)[:200]}")
+        st.info("请检查数据库是否已初始化，或联系管理员查看日志文件 (logs/system.log)。")
 
     # ── 页脚 ──
     st.sidebar.markdown("---")
@@ -1587,7 +2110,8 @@ def main():
         "2. 核心分析功能在「适配分析」页面\n"
         "3. 管理员可在「数据编辑」页面维护数据\n"
         "4. 所有查询结果支持 CSV/Excel 导出\n"
-        "5. 联网查询支持多后端切换（见 config.yaml）"
+        "5. 联网查询支持多后端切换（见 config.yaml）\n"
+        "6. 运行 `python check_env.py` 可诊断环境问题"
     )
 
     logger.info(f"用户访问页面: {page}")

@@ -128,11 +128,30 @@ TABLE_META = {
         "pk": "ref_id",
         "columns": [
             "ref_id", "ref_type", "title", "usage_in_doc",
-            "link_source", "verify_status"
+            "link_source", "verify_status",
+            "standard_code", "issuing_authority", "year",
+            "source_url", "used_for", "verification_status",
         ],
         "dropdown_fields": {
-            "ref_type": ["标准", "产品资料/厂商", "论文/期刊", "技术报告", "规范"],
+            "ref_type": ["标准", "产品资料/厂商", "论文/期刊", "技术报告", "规范",
+                        "国家标准", "行业标准", "地方标准", "团体标准", "施工工法", "技术指南"],
             "verify_status": ["已核实", "未核实", "待核实"],
+        }
+    },
+    "domestic_standards": {
+        "name_zh": "国内规范标准库",
+        "pk": "standard_id",
+        "columns": [
+            "standard_id", "standard_code", "standard_name",
+            "standard_type", "issuing_authority", "issue_date",
+            "implementation_date", "applicable_scope",
+            "related_scene", "related_risk", "related_index",
+            "key_content", "source_url", "search_keyword",
+            "search_time", "verification_status", "remarks",
+        ],
+        "dropdown_fields": {
+            "standard_type": ["国家标准", "行业标准", "地方标准", "团体标准", "施工工法", "技术指南"],
+            "verification_status": ["已核实", "待核实", "信息不完整"],
         }
     },
 }
@@ -345,17 +364,28 @@ def bulk_insert_from_df(table_name, df):
     columns = meta.get("columns", [])
     available_cols = [c for c in columns if c in df.columns]
 
+    # ⚠️ 安全检查：确保表名被转义
+    from data_cleaning import quote_identifier
+    quoted_table = quote_identifier(table_name)
+
     try:
         for idx, row in df.iterrows():
             data_dict = {c: row[c] for c in available_cols if not pd.isna(row[c])}
+
+            # ⚠️ 跳过全空行
+            if not data_dict:
+                continue
+
             # 处理 numpy 类型
-            for k, v in data_dict.items():
+            for k, v in list(data_dict.items()):
                 if isinstance(v, (np.integer,)):
                     data_dict[k] = int(v)
                 elif isinstance(v, (np.floating,)):
                     data_dict[k] = float(v)
                 elif isinstance(v, (np.bool_,)):
                     data_dict[k] = bool(v)
+                elif v is None:
+                    pass  # 保留 None
 
             is_valid, err_msgs = validate_record(table_name, data_dict, conn)
             if not is_valid:
@@ -364,14 +394,21 @@ def bulk_insert_from_df(table_name, df):
                 continue
 
             try:
-                cols = ", ".join(data_dict.keys())
+                # ⚠️ 安全转义列名
+                cols = ", ".join([quote_identifier(k) for k in data_dict.keys()])
                 placeholders = ", ".join(["?"] * len(data_dict))
-                sql = f"INSERT OR REPLACE INTO {table_name} ({cols}) VALUES ({placeholders})"
-                conn.execute(sql, list(data_dict.values()))
+                values = list(data_dict.values())
+
+                # ⚠️ 安全检查：非空字段列表才插入
+                if not data_dict or not values:
+                    continue
+
+                sql = f"INSERT OR REPLACE INTO {quoted_table} ({cols}) VALUES ({placeholders})"
+                conn.execute(sql, values)
                 success += 1
             except Exception as e:
                 fail += 1
-                errors.append(f"行 {idx}: {str(e)}")
+                errors.append(f"行 {idx}: {str(e)[:200]}")
 
         conn.commit()
         logger.info(f"批量导入 {table_name}: 成功 {success}, 失败 {fail}")
@@ -463,6 +500,159 @@ def get_db_info():
         "最后修改": get_file_age_text(path),
         "类型": "SQLite",
     }
+
+
+# ── 表结构查询 ──
+
+def get_table_schema(table_name):
+    """
+    获取表结构信息：列名、类型、是否主键、是否可空
+
+    参数:
+        table_name: 表名
+    返回:
+        list[dict] — [{"name": "product_id", "type": "TEXT", "pk": True, "notnull": True}, ...]
+    """
+    conn = get_connection()
+    try:
+        cursor = conn.execute(f"PRAGMA table_info({table_name})")
+        schema = []
+        for row in cursor.fetchall():
+            schema.append({
+                "cid": row[0],
+                "name": row[1],
+                "type": row[2],
+                "notnull": bool(row[3]),
+                "default": row[4],
+                "pk": bool(row[5]),
+            })
+        return schema
+    except Exception as e:
+        logger.error(f"获取表结构失败 {table_name}: {e}")
+        return []
+    finally:
+        conn.close()
+
+
+def get_table_row_count(table_name):
+    """获取表记录数"""
+    conn = get_connection()
+    try:
+        cursor = conn.execute(f"SELECT COUNT(*) FROM {table_name}")
+        return cursor.fetchone()[0]
+    except Exception:
+        return 0
+    finally:
+        conn.close()
+
+
+# ── 批量删除 ──
+
+def batch_delete_records(table_name, pk_values, backup_first=True):
+    """
+    批量删除记录（事务保护 + 备份 + 操作日志）
+
+    参数:
+        table_name: 表名
+        pk_values: list[str] — 要删除的主键值列表
+        backup_first: 是否先备份数据库（默认 True）
+    返回:
+        (deleted_count, fail_count, errors)
+    """
+    if not pk_values:
+        return 0, 0, ["未提供要删除的主键值"]
+
+    from data_cleaning import quote_identifier
+    from modules.utils import log_db_operation
+
+    meta = TABLE_META.get(table_name, {})
+    pk = meta.get("pk", "rowid")
+    name_zh = meta.get("name_zh", table_name)
+
+    # ── 备份 ──
+    if backup_first:
+        ok, msg, _ = backup_database()
+        if not ok:
+            logger.warning(f"批量删除前备份失败: {msg}")
+
+    # ── 事务删除 ──
+    conn = get_connection()
+    deleted = 0
+    fail = 0
+    errors = []
+
+    try:
+        conn.execute("BEGIN TRANSACTION")
+
+        quoted_table = quote_identifier(table_name)
+        placeholders = ", ".join(["?"] * len(pk_values))
+        sql = f"DELETE FROM {quoted_table} WHERE {quote_identifier(pk)} IN ({placeholders})"
+
+        cursor = conn.execute(sql, pk_values)
+        deleted = cursor.rowcount
+
+        if deleted == 0:
+            fail = len(pk_values)
+            errors.append("未找到匹配的记录，可能已被删除")
+
+        conn.execute("COMMIT")
+        logger.info(f"批量删除 {table_name}: 请求 {len(pk_values)} 条, 实际删除 {deleted} 条")
+
+        # 操作日志
+        log_db_operation(
+            "批量删除", table_name,
+            f"请求删除 {len(pk_values)} 条, 实际删除 {deleted} 条, "
+            f"主键值: {pk_values[:10]}{'...' if len(pk_values) > 10 else ''}",
+            success=True
+        )
+
+    except Exception as e:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        logger.error(f"批量删除失败 {table_name}: {e}")
+        fail = len(pk_values)
+        errors.append(f"批量删除失败，已回滚: {str(e)[:200]}")
+
+        log_db_operation(
+            "批量删除", table_name,
+            f"失败: {str(e)[:200]}",
+            success=False
+        )
+    finally:
+        conn.close()
+
+    return deleted, fail, errors
+
+
+# ── 操作日志辅助 ──
+
+def log_db_operation(action, table_name, details, user="管理员", success=True):
+    """
+    写数据库操作日志（兼容模块内直接调用，无需导入 utils）
+
+    参数:
+        action: 操作类型（新增、编辑、删除、批量删除、导入、覆盖）
+        table_name: 目标表名
+        details: 详细信息
+        user: 操作用户
+        success: 是否成功
+    """
+    try:
+        from modules.utils import log_db_operation as _log
+        _log(action, table_name, details, user=user, success=success)
+    except ImportError:
+        # 如果 utils 尚未就绪，直接写文件
+        import os
+        log_dir = Path(__file__).parent.parent / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / "database_ops.log"
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        status = "成功" if success else "失败"
+        line = f"[{timestamp}] [{status}] 用户:{user} | {action} | 表:{table_name} | {details}\n"
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(line)
 
 
 if __name__ == "__main__":

@@ -455,7 +455,121 @@ export APP_PASSWORD=your_shared_password
 
 ---
 
-## 配置文件说明
+## 导入数据常见问题修复
+
+### `line 0: near ")": syntax error` 问题
+
+**2026-06-12 已修复。** 该错误通常由以下原因引起：
+
+1. **Excel 中存在空列/Unnamed 列**：pandas 读取 Excel 时，空列会被自动命名为 `Unnamed: 0`、`Unnamed: 1` 等，这些列名在导入时导致 SQL 拼接异常
+2. **字段名包含特殊符号**：空格、括号、斜杠、百分号、中文标点等会导致 SQL 语法错误
+3. **重复字段名**：多个列同名导致 SQL 混乱
+4. **全空行被插入**：DataFrame 中的全 NaN 行生成 `INSERT INTO table () VALUES ()` 语句
+
+**修复方案**（已实施）：
+
+| 功能 | 文件 | 函数 |
+|------|------|------|
+| 列名清洗 | `data_cleaning.py` | `clean_column_names()` |
+| SQL 安全转义 | `data_cleaning.py` | `quote_identifier()` |
+| DataFrame 清洗 | `data_cleaning.py` | `clean_and_validate_dataframe()` |
+| 安全建表 | `data_cleaning.py` | `safe_create_table_sql()` |
+| 安全插入 | `data_cleaning.py` | `safe_insert_to_table()` |
+| 安全导入（带备份） | `modules/import_export.py` | `import_excel_to_db_safe()` |
+
+**使用方式**：
+
+```bash
+# 方式 1：通过系统界面导入（推荐）
+# 管理员登录 → ⚙️ 系统管理 → 数据库维护 → 上传 Excel → 开始批量导入
+# 界面导入已自动使用安全模式
+
+# 方式 2：命令行安全导入
+python -c "
+from modules.import_export import import_excel_to_db_safe
+import_excel_to_db_safe('data/水泥毯产品-地质-案例综合数据库.xlsx')
+"
+
+# 方式 3：命令行普通导入（已修复，仍可用）
+python import_excel.py
+```
+
+**安全导入特性**：
+- ✅ 导入前自动备份数据库（`outputs/backups/`）
+- ✅ 自动清洗字段名（空格、特殊符号、Unnamed、重复）
+- ✅ 自动删除全空行和全空列
+- ✅ 自动跳过空 sheet
+- ✅ 事务保护，失败自动回滚
+- ✅ 详细导入日志（显示 sheet 名称、字段列表、错误详情）
+
+---
+
+## 中国国内规范查询
+
+### 功能概述
+
+联网查询页面（🌐 联网查询）新增"**中国国内规范快速入口**"模块，支持：
+
+1. **13 个快速入口**：水泥毯规范、边坡防护规范、公路/水利/电力/铁路行业标准、地方标准、团体标准、施工工法等
+2. **两种检索模式**：
+   - **仅本地数据库**：查询 `domestic_standards` 和 `references_lib` 表中的已有规范
+   - **本地 + 联网查询**：联网检索公开规范信息并自动更新本地规范库
+3. **联网自动去重写入**：按 `standard_code + standard_name` 去重，重复数据不重复插入
+4. **数据来源标识**：明确显示结果来自"本地数据库"、"联网查询"还是"本地 + 联网更新"
+5. **结果导出**：支持 CSV/Excel 导出
+6. **详细摘要展开**：查看规范的完整字段信息
+
+### 快速入口关键词
+
+| 快速入口 | 包含的检索关键词 |
+|---------|---------------|
+| 水泥毯相关规范 | 水泥毯 工程应用、边坡防护、施工工法 |
+| 边坡防护相关规范 | 边坡防护 设计规范、施工技术规范、JTG |
+| 排水沟/截水沟/急流槽相关规范 | 排水沟 截水沟 急流槽 施工规范 |
+| 水土保持相关规范 | 水土保持 工程措施 规范 |
+| 防渗/防冲刷相关规范 | 防渗 工程材料、防冲刷 施工规范 |
+| 国家标准 GB/GB/T | GB 土工合成材料、GB/T 边坡工程 |
+| 公路行业标准 JTG | JTG 公路 边坡 防护 规范 |
+| 水利行业标准 SL | SL 水利 边坡 防护 规范 |
+| 电力行业标准 DL/DL/T | DL 电力 边坡 防护 规范 |
+| 铁路行业标准 TB/TB/T | TB 铁路 边坡 防护 规范 |
+| 地方标准 DB | DB 边坡 防护 施工 规程 |
+| 团体标准 T/CECS | T/CECS 边坡 防护 技术 规程 |
+| 施工工法 | 水泥毯 铺设施工 质量控制 |
+
+### 重要说明
+
+- ⚠️ 系统只从公开搜索结果中提取可核实的信息，**不会编造**任何规范名称、编号或条文内容
+- ⚠️ 如果只查到规范目录而未查到正文，`key_content` 中会注明"仅核实到标准名称/编号，正文内容待核实"
+- ⚠️ 与水泥毯非直接相关但与边坡防护、排水、防渗等场景相关的规范也可收录，在 `remarks` 中注明关联依据
+- ⚠️ 每条规范记录保留 `source_url`（来源链接）和 `search_time`（检索时间）
+- ⚠️ 规范详细信息需要人工核实，系统自动检索结果标记为"待核实"
+
+### 规范记录字段说明
+
+| 字段 | 说明 | 示例 |
+|------|------|------|
+| standard_id | 系统内部编号 | STD_GB/T_50290 |
+| standard_code | 规范编号 | GB/T 50290-2014 |
+| standard_name | 规范名称 | 土工合成材料应用技术规范 |
+| standard_type | 规范类型 | 国家标准/行业标准/地方标准/团体标准 |
+| issuing_authority | 发布单位 | 住房和城乡建设部 |
+| issue_date | 发布日期 | 2014 |
+| implementation_date | 实施日期 | 2015-04-01 |
+| applicable_scope | 适用范围 | 适用于边坡防护、排水工程等 |
+| related_scene | 关联应用场景 | 边坡防护、排水沟衬砌 |
+| related_risk | 关联风险 | 冲刷、水敏性 |
+| related_index | 关联性能指标 | 抗压强度、抗冲刷 |
+| key_content | 与水泥毯相关的摘要 | 规范正文中关于…的规定 |
+| source_url | 资料来源链接 | https://... |
+| search_keyword | 检索关键词 | 水泥毯 边坡防护 规范 |
+| search_time | 检索时间 | 2026-06-12 14:30:00 |
+| verification_status | 核实状态 | 待核实/已核实/信息不完整 |
+| remarks | 备注 | 关联依据说明 |
+
+---
+
+## 配置文件说明（更新）
 
 所有配置集中在 `config.yaml` 中。以下是关键配置说明：
 
@@ -473,6 +587,10 @@ export APP_PASSWORD=your_shared_password
 | `online_search.tavily_api_key` | Tavily 搜索 Key | （空） |
 | `logging.level` | 日志级别 | INFO |
 | `logging.file` | 日志文件路径 | logs/system.log |
+| `domestic_standards.auto_update` | 联网查询自动更新规范库 | true |
+| `domestic_standards.save_to_database` | 规范结果写入数据库 | true |
+| `domestic_standards.max_results_per_keyword` | 每关键词最大检索数 | 10 |
+| `domestic_standards.quick_entries` | 快速入口配置 | 13个入口 |
 
 **环境变量覆盖**：所有配置都可以通过环境变量覆盖，环境变量名见 `config.py`。
 
@@ -499,7 +617,8 @@ cement_blanket_system/
 │
 ├── modules/                    # 业务模块
 │   ├── db.py                   # 数据 CRUD 操作
-│   ├── import_export.py        # Excel 导入导出
+│   ├── import_export.py        # Excel 导入导出（安全模式）
+│   ├── domestic_standard_search.py  # 国内规范联网查询模块
 │   └── utils.py                # 日志、校验、工具函数
 │
 ├── data/                       # 数据文件

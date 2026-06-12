@@ -1,21 +1,37 @@
 """
 数据库模块 — SQLite 数据库连接与表结构定义
 水泥毯产品-地质-案例综合数据库与适配分析系统
+
+说明：
+  - 优先使用 config.py 中的 DB_PATH 配置（支持 config.yaml 自定义路径）
+  - 如果无法导入 config，则使用默认路径 database/cement_blanket.db
+  - DB_PATH 统一为 pathlib.Path 对象，确保类型一致
 """
 
 import sqlite3
 import os
+from pathlib import Path
 
-DB_DIR = os.path.join(os.path.dirname(__file__), "database")
-DB_PATH = os.path.join(DB_DIR, "cement_blanket.db")
+# ── 数据库路径（优先从 config 读取，确保与 app.py 一致）──
+try:
+    from config import DB_PATH as _CONFIG_DB_PATH
+    DB_PATH = _CONFIG_DB_PATH
+except ImportError:
+    DB_DIR = Path(__file__).parent / "database"
+    DB_PATH = DB_DIR / "cement_blanket.db"
+
+# 确保 DB_PATH 是 Path 对象
+DB_PATH = Path(DB_PATH)
 
 
 def get_connection():
-    """获取 SQLite 数据库连接"""
-    os.makedirs(DB_DIR, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    """获取 SQLite 数据库连接（自动创建目录，启用 WAL 模式和外键）"""
+    db_dir = DB_PATH.parent
+    db_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode=WAL")  # WAL 模式提升并发性能
     return conn
 
 
@@ -193,6 +209,49 @@ def create_tables():
             data_type           TEXT
         )
     """)
+
+    # ── 11. domestic_standards — 中国国内规范表 ──
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS domestic_standards (
+            standard_id         TEXT PRIMARY KEY,
+            standard_code       TEXT,
+            standard_name       TEXT,
+            standard_type       TEXT,
+            issuing_authority   TEXT,
+            issue_date          TEXT,
+            implementation_date TEXT,
+            applicable_scope    TEXT,
+            related_scene       TEXT,
+            related_risk        TEXT,
+            related_index       TEXT,
+            key_content         TEXT,
+            source_url          TEXT,
+            search_keyword      TEXT,
+            search_time         TEXT,
+            verification_status TEXT,
+            remarks             TEXT
+        )
+    """)
+
+    # ── 12. 扩展 references_lib 表（追加国内规范相关字段）──
+    # 使用 ALTER TABLE 逐列添加，SQLite 不支持 ADD COLUMN IF NOT EXISTS
+    # 因此用 try/except 包裹，列已存在则跳过
+    ref_lib_new_cols = [
+        ("standard_code", "TEXT"),
+        ("issuing_authority", "TEXT"),
+        ("year", "TEXT"),
+        ("source_url", "TEXT"),
+        ("used_for", "TEXT"),
+        ("verification_status", "TEXT"),
+    ]
+    for col_name, col_type in ref_lib_new_cols:
+        try:
+            cursor.execute(
+                f"ALTER TABLE references_lib ADD COLUMN {col_name} {col_type}"
+            )
+        except Exception:
+            # 列已存在，跳过
+            pass
 
     conn.commit()
     conn.close()

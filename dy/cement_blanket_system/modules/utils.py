@@ -219,6 +219,50 @@ def ensure_dir(dir_path):
     Path(dir_path).mkdir(parents=True, exist_ok=True)
 
 
+# ── 数据库操作日志 ──
+
+def log_db_operation(action, table_name, details, user="管理员", success=True):
+    """
+    写数据库操作日志到 logs/database_ops.log
+
+    参数:
+        action: 操作类型（新增/编辑/删除/批量删除/导入/覆盖/导出）
+        table_name: 目标表名
+        details: 详细信息（影响记录数、主键值等）
+        user: 操作用户
+        success: 是否成功
+    """
+    log_dir = PROJECT_ROOT / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "database_ops.log"
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    status = "成功" if success else "失败"
+    line = f"[{timestamp}] [{status}] 用户:{user} | {action} | 表:{table_name} | {details}\n"
+
+    try:
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception:
+        pass  # 日志写入失败不影响主流程
+
+
+def get_recent_db_ops(n=20):
+    """
+    获取最近 N 条数据库操作日志
+    返回: list[str]
+    """
+    log_file = PROJECT_ROOT / "logs" / "database_ops.log"
+    if not log_file.exists():
+        return []
+    try:
+        with open(log_file, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        return lines[-n:]
+    except Exception:
+        return []
+
+
 # ── 网络工具 ──
 
 def get_local_ip():
@@ -247,10 +291,11 @@ def check_port_available(port):
 
 
 # ── 初始化日志 ──
-try:
-    from config import LOG_LEVEL, LOG_FILE
-    setup_logging(log_level=LOG_LEVEL, log_file=str(LOG_FILE))
-except Exception:
-    setup_logging(log_level="INFO")
-
-logger = get_logger(__name__)
+# 注意：不在此处自动初始化日志，由 app.py 显式调用 setup_logging()
+# 如果直接运行 utils.py 进行测试，才自动初始化
+if __name__ == "__main__":
+    setup_logging(log_level="DEBUG")
+    logger = get_logger(__name__)
+    logger.info("日志系统测试")
+else:
+    logger = get_logger(__name__)

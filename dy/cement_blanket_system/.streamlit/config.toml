@@ -10,11 +10,14 @@ enableXsrfProtection = false
 # 无头模式
 headless = true
 
-# 允许 WebSocket 连接
+# 允许 WebSocket 连接（长连接，提升图表交互性能）
 enableWebsocketCompression = true
 
-# 文件上传大小限制
+# 文件上传大小限制（MB）
 maxUploadSize = 50
+
+# 安全：关闭文件监视器（避免内网环境重载问题）
+fileWatcherType = "poll"
 
 [browser]
 # 启动时不自动打开浏览器
@@ -26,11 +29,17 @@ primaryColor = "#2E86C1"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F0F2F6"
 textColor = "#262730"
-font = "sans serif"
+# ⭐ 字体配置（优先使用中文字体，确保中文/数字/符号显示正常）
+# 系统自动回退：Microsoft YaHei → PingFang SC → SimHei → sans-serif
+font = "Microsoft YaHei"
 
 [logger]
 level = "info"
+messageFormat = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
 
 [client]
 showErrorDetails = true
 toolbarMode = "auto"
+
+# ⭐ 全局自定义 CSS（中文显示优化）
+# 通过 custom theme 注入更好的字体回退

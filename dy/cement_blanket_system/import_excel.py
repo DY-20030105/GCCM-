@@ -25,6 +25,8 @@ from data_cleaning import (
     clean_references,
     clean_field_dictionary,
     import_field_mapping,
+    quote_identifier,
+    safe_insert_to_table,
 )
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
@@ -81,47 +83,33 @@ def main():
     if "09_字段字典" in cleaned and len(cleaned["09_字段字典"]) > 0:
         tables["field_dictionary"] = clean_field_dictionary(cleaned["09_字段字典"])
 
-    # 5. 导入数据到 SQLite
+    # 5. 导入数据到 SQLite（安全导入模式）
     print("\n💾 正在导入数据到 SQLite...")
+    print("   🔒 使用安全导入模式（字段转义 + 空值保护）")
     conn = get_connection()
 
+    total_imported = 0
     for table_name, df in tables.items():
         # 清除旧数据
-        conn.execute(f"DELETE FROM {table_name}")
+        quoted_table = quote_identifier(table_name)
+        conn.execute(f"DELETE FROM {quoted_table}")
 
-        # 处理 NaN 值
+        # 处理 NaN → None
         df = df.where(pd.notnull(df), None)
 
-        # 插入数据
-        cols = list(df.columns)
-        placeholders = ", ".join(["?"] * len(cols))
-        sql = f"INSERT INTO {table_name} ({', '.join(cols)}) VALUES ({placeholders})"
+        # 安全插入
+        success, fail, errors = safe_insert_to_table(conn, table_name, df, use_replace=True)
 
-        for idx, row in df.iterrows():
-            values = []
-            for col in cols:
-                val = row[col]
-                # numpy 类型转 Python 原生类型
-                if isinstance(val, (np.integer,)):
-                    val = int(val)
-                elif isinstance(val, (np.floating,)):
-                    if pd.isna(val):
-                        val = None
-                    else:
-                        val = float(val)
-                elif isinstance(val, (np.bool_,)):
-                    val = bool(val)
-                elif pd.isna(val):
-                    val = None
-                values.append(val)
-            try:
-                conn.execute(sql, values)
-            except Exception as e:
-                print(f"   ⚠️  插入 {table_name} 第 {idx} 行出错: {e}")
+        if fail > 0:
+            print(f"   ⚠️ {table_name}: 导入 {success} 条（{fail} 条失败）")
+            for err in errors[:3]:
+                print(f"      └─ {err}")
+        else:
+            print(f"   ✅ {table_name}: 导入 {success} 条记录")
 
-        conn.commit()
-        print(f"   ✅ {table_name}: 导入 {len(df)} 条记录")
+        total_imported += success
 
+    conn.commit()
     conn.close()
 
     # 6. 导入字段映射

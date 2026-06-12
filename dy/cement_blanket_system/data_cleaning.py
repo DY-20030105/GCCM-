@@ -588,8 +588,286 @@ def get_field_mapping_dict():
     return mapping
 
 
+# ============================================================
+# 通用列名清洗与 SQL 安全转义函数
+# 用于 Excel 导入等场景，防止 SQL 注入和建表/插入报错
+# ============================================================
+
+def clean_column_names(columns):
+    """
+    清洗 DataFrame 列名，处理以下问题：
+      1. 去除前后空格、换行符、制表符
+      2. 删除 Unnamed 列（pandas 自动生成的无名列）
+      3. 空字段名自动命名为 col_1、col_2 等
+      4. 删除特殊符号：空格、括号、斜杠、百分号、中文标点等
+      5. 处理重复字段名：name、name_2、name_3 等
+      6. 返回清洗后的列名列表和需要删除的列索引
+
+    参数:
+        columns: 原始列名列表（如 df.columns）
+    返回:
+        (cleaned_names, drop_indices)
+        - cleaned_names: list[str]，清洗后的列名
+        - drop_indices: list[int]，需要从 DataFrame 中删除的全空列索引
+    """
+    import re
+
+    cleaned = []
+    drop_indices = []
+
+    for i, col in enumerate(columns):
+        # 转为字符串，去除前后空白
+        name = str(col).strip()
+        # 去除换行符、制表符
+        name = name.replace("\n", "").replace("\r", "").replace("\t", "").strip()
+
+        # 检测 Unnamed 列（pandas 自动命名）
+        if name.startswith("Unnamed:") or name == "" or name.lower() == "nan":
+            drop_indices.append(i)
+            cleaned.append(None)  # 临时占位
+            continue
+
+        # 删除特殊符号（保留字母、数字、中文、下划线、连字符）
+        # 替换常见中文标点和特殊符号为下划线
+        name = re.sub(r'[\s\(\)（）\[\]【】\{\}／/\\%％&＋+＝=：:；;。，,．.？?！!＠@＃#＄$＾^＊*～~`\'\"\|]+', '_', name)
+        # 去除首尾下划线（单个字符情况除外）
+        if len(name) > 1:
+            name = name.strip('_')
+        # 去除连续下划线
+        name = re.sub(r'_+', '_', name)
+
+        if name == "":
+            name = f"col_{i + 1}"
+
+        cleaned.append(name)
+
+    # ── 处理重复列名 ──
+    seen = {}
+    final_names = []
+    for i, name in enumerate(cleaned):
+        if i in drop_indices:
+            final_names.append(None)
+            continue
+        if name in seen:
+            seen[name] += 1
+            final_names.append(f"{name}_{seen[name]}")
+        else:
+            seen[name] = 0
+            final_names.append(name)
+
+    return final_names, drop_indices
+
+
+def quote_identifier(name):
+    """
+    对 SQL 标识符（表名、字段名）进行安全引用
+    用双引号包裹，内部双引号转义为两个双引号
+    例如: my"table → "my""table"
+
+    参数:
+        name: 原始标识符
+    返回:
+        安全引用的标识符字符串
+    """
+    if name is None:
+        return '""'
+    # 转为字符串
+    s = str(name).strip()
+    # 内部双引号转义
+    s = s.replace('"', '""')
+    return f'"{s}"'
+
+
+def clean_and_validate_dataframe(df, sheet_name=""):
+    """
+    清洗 DataFrame：删除全空行、全空列、无效列
+    用于导入前预处理
+
+    参数:
+        df: pandas DataFrame
+        sheet_name: Sheet 名称（用于日志）
+    返回:
+        (cleaned_df, warnings)
+        - cleaned_df: 清洗后的 DataFrame
+        - warnings: list[str]，清洗过程中的警告信息
+    """
+    if df is None:
+        return None, ["DataFrame 为空"]
+
+    warnings = []
+    original_shape = df.shape
+
+    # 1. 清洗列名
+    old_columns = list(df.columns)
+    new_columns, drop_indices = clean_column_names(old_columns)
+
+    # 删除 Unnamed/空列
+    if drop_indices:
+        warned_cols = [old_columns[i] for i in drop_indices if i < len(old_columns)]
+        warnings.append(f"[{sheet_name}] 删除无效列: {warned_cols}")
+        df = df.drop(columns=[old_columns[i] for i in drop_indices if i < len(old_columns)], errors='ignore')
+        # 同步 new_columns（去除 None）
+        new_valid = [c for i, c in enumerate(new_columns) if i not in drop_indices]
+    else:
+        new_valid = new_columns
+
+    # 应用清洗后的列名
+    df.columns = new_valid
+
+    # 2. 删除全空行
+    before_rows = len(df)
+    df = df.dropna(how='all')
+    df = df.reset_index(drop=True)
+    if len(df) < before_rows:
+        warnings.append(f"[{sheet_name}] 删除全空行: {before_rows - len(df)} 行")
+
+    # 3. 删除全空列
+    before_cols = len(df.columns)
+    df = df.dropna(axis=1, how='all')
+    if len(df.columns) < before_cols:
+        warnings.append(f"[{sheet_name}] 删除全空列: {before_cols - len(df.columns)} 列")
+
+    # 4. 最终检查
+    if len(df) == 0:
+        warnings.append(f"[{sheet_name}] 清洗后无有效数据")
+
+    if len(df.columns) == 0:
+        warnings.append(f"[{sheet_name}] 清洗后无有效列")
+
+    return df, warnings
+
+
+def safe_create_table_sql(conn, table_name, df):
+    """
+    安全创建 SQLite 表的 SQL 并执行
+    - 避免空字段列表
+    - 避免末尾多余逗号
+    - 所有字段名用双引号包裹
+    - 使用 IF NOT EXISTS
+
+    参数:
+        conn: SQLite 连接
+        table_name: 表名
+        df: 包含数据的 DataFrame（用于推断列）
+    返回:
+        (success, message)
+    """
+    if df is None or len(df.columns) == 0:
+        return False, f"❌ 无法创建表 {table_name}：DataFrame 列为空"
+
+    columns = list(df.columns)
+    if len(columns) == 0:
+        return False, f"❌ 无法创建表 {table_name}：无可用的列"
+
+    # 构建字段定义
+    col_defs = []
+    for col in columns:
+        quoted_col = quote_identifier(col)
+        # 根据列名和数据类型推断 SQLite 类型
+        col_lower = col.lower()
+        if any(kw in col_lower for kw in ['id', '编号', '序号']):
+            col_type = 'TEXT'
+        elif any(kw in col_lower for kw in ['厚度', '强度', '重量', '质量', '面积', '密度',
+                                               'mm', 'mpa', 'kg', 'score', '评分', '分']):
+            col_type = 'REAL'
+        elif any(kw in col_lower for kw in ['数量', '数量', '次数', '年份', 'year']):
+            col_type = 'INTEGER'
+        else:
+            col_type = 'TEXT'
+        col_defs.append(f"{quoted_col} {col_type}")
+
+    # 拼接字段列表 — 这里不会出现空列表或末尾多余逗号
+    col_defs_str = ",\n            ".join(col_defs)
+
+    quoted_table = quote_identifier(table_name)
+    sql = f"CREATE TABLE IF NOT EXISTS {quoted_table} (\n            {col_defs_str}\n        )"
+
+    try:
+        conn.execute(sql)
+        conn.commit()
+        return True, f"✅ 表 {table_name} 创建成功（{len(columns)} 个字段）"
+    except Exception as e:
+        return False, f"❌ 创建表 {table_name} 失败: {e}\nSQL: {sql[:500]}"
+
+
+def safe_insert_to_table(conn, table_name, df, use_replace=True):
+    """
+    安全插入数据到 SQLite 表
+    - 空 DataFrame 跳过
+    - 空字段保护
+    - 所有标识符用双引号包裹
+    - 使用事务保护
+
+    参数:
+        conn: SQLite 连接
+        table_name: 表名
+        df: 数据 DataFrame
+        use_replace: 使用 INSERT OR REPLACE（默认）还是 INSERT
+    返回:
+        (success_count, fail_count, errors)
+    """
+    if df is None or len(df) == 0:
+        return 0, 0, ["DataFrame 为空，跳过插入"]
+
+    columns = list(df.columns)
+    if len(columns) == 0:
+        return 0, 0, ["无可用的列，跳过插入"]
+
+    quoted_table = quote_identifier(table_name)
+    quoted_cols = [quote_identifier(c) for c in columns]
+    col_list = ", ".join(quoted_cols)
+    placeholders = ", ".join(["?"] * len(columns))
+
+    insert_cmd = "INSERT OR REPLACE" if use_replace else "INSERT"
+    sql = f"{insert_cmd} INTO {quoted_table} ({col_list}) VALUES ({placeholders})"
+
+    success = 0
+    fail = 0
+    errors = []
+
+    for idx, row in df.iterrows():
+        # 跳过全空行
+        if row.isna().all():
+            continue
+
+        values = []
+        for col in columns:
+            val = row[col]
+            # 处理 numpy/pandas 类型
+            if pd.isna(val):
+                val = None
+            elif isinstance(val, (np.integer,)):
+                val = int(val)
+            elif isinstance(val, (np.floating,)):
+                val = float(val)
+            elif isinstance(val, (np.bool_,)):
+                val = bool(val)
+            values.append(val)
+
+        # ⚠️ 再次检查：如果所有值都是 None，跳过该行
+        if all(v is None for v in values):
+            continue
+
+        try:
+            conn.execute(sql, values)
+            success += 1
+        except Exception as e:
+            fail += 1
+            errors.append(f"行 {idx}: {str(e)[:200]}")
+
+    return success, fail, errors
+
+
 if __name__ == "__main__":
     # 测试：读取并清洗所有 sheet
     cleaned, report = load_and_clean_all_sheets()
     for name, info in report.items():
         print(f"\n{name}: {info}")
+
+    # 测试列名清洗
+    print("\n--- 测试 clean_column_names ---")
+    test_cols = ["产品ID", " 抗拉强度 (MPa) ", "", "Unnamed: 1", "产品ID", "抗压强度/MPa"]
+    cleaned, drops = clean_column_names(test_cols)
+    print(f"原始: {test_cols}")
+    print(f"清洗后: {cleaned}")
+    print(f"需删除: {drops}")

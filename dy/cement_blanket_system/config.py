@@ -59,6 +59,7 @@ SEARCH_MODE = os.environ.get("SEARCH_MODE", _get_nested(_config, "online_search"
 SEARCH_TIMEOUT = int(os.environ.get("SEARCH_TIMEOUT", _get_nested(_config, "online_search", "timeout", default=15)))
 SEARCH_MAX_RETRIES = int(os.environ.get("SEARCH_MAX_RETRIES", _get_nested(_config, "online_search", "max_retries", default=2)))
 SEARCH_BACKENDS = _get_nested(_config, "online_search", "search_backends", default=["ddgs"])
+SEARCH_PROXY = os.environ.get("HTTP_PROXY", _get_nested(_config, "online_search", "proxy", default=""))
 
 # API Keys（优先从环境变量读取）
 BING_API_KEY = os.environ.get("BING_API_KEY", _get_nested(_config, "online_search", "bing_api_key", default=""))
@@ -80,6 +81,13 @@ SHEET_TABLE_MAP = _get_nested(_config, "import_export", "sheet_table_mapping", d
 LOG_LEVEL = os.environ.get("LOG_LEVEL", _get_nested(_config, "logging", "level", default="INFO"))
 LOG_FILE = PROJECT_ROOT / _get_nested(_config, "logging", "file", default="logs/system.log")
 
+# ── 国内规范配置 ──
+DOMESTIC_STANDARDS_AUTO_UPDATE = _get_nested(_config, "domestic_standards", "auto_update", default=True)
+DOMESTIC_STANDARDS_SAVE_TO_DB = _get_nested(_config, "domestic_standards", "save_to_database", default=True)
+DOMESTIC_STANDARDS_TABLE = _get_nested(_config, "domestic_standards", "table_name", default="domestic_standards")
+DOMESTIC_STANDARDS_MAX_RESULTS = int(_get_nested(_config, "domestic_standards", "max_results_per_keyword", default=10))
+DOMESTIC_STANDARDS_QUICK_ENTRIES = _get_nested(_config, "domestic_standards", "quick_entries", default=[])
+
 # ── 数据校验配置 ──
 VALIDATION_REQUIRED = _get_nested(_config, "validation", "required_fields", default={})
 VALIDATION_UNIQUE = _get_nested(_config, "validation", "unique_fields", default={})
@@ -100,6 +108,8 @@ def get_config_summary():
         "认证模式": AUTH_MODE if AUTH_MODE != "none" else "无认证（开放访问）",
         "日志级别": LOG_LEVEL,
         "日志文件": str(LOG_FILE),
+        "国内规范自动更新": "已启用" if DOMESTIC_STANDARDS_AUTO_UPDATE else "已禁用",
+        "国内规范快速入口数": len(DOMESTIC_STANDARDS_QUICK_ENTRIES) if DOMESTIC_STANDARDS_QUICK_ENTRIES else "使用默认",
     }
 
 

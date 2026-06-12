@@ -46,14 +46,18 @@ online_search:
   timeout: 15             # 请求超时时间（秒）
   max_retries: 2          # 最大重试次数
 
+  # HTTP 代理配置（企业内网环境需配置，如: http://proxy.company.com:8080）
+  # 优先级: 环境变量 HTTP_PROXY > 此处 proxy 配置
+  proxy: ""               # HTTP/HTTPS 代理地址，留空则不使用代理
+
   # 搜索后端（按优先级排序，首个可用的将被使用）
   # 支持的搜索后端: bing, tavily, serpapi, ddgs, local_only
   search_backends:
-    - "ddgs"              # DuckDuckGo（免费，无需 Key，但可能不稳定）
+    - "ddgs"              # DuckDuckGo（免费，无需 Key，国内可能不稳定）
+    - "local_only"        # 本地资料库（离线可用，作为回退方案）
     # - "bing"            # Bing Search API（需配置 bing_api_key）
-    # - "tavily"           # Tavily Search API（需配置 tavily_api_key）
-    # - "serpapi"          # SerpAPI（需配置 serpapi_api_key）
-    # - "local_only"       # 仅使用本地资料库
+    # - "tavily"          # Tavily Search API（需配置 tavily_api_key）
+    # - "serpapi"         # SerpAPI（需配置 serpapi_api_key）
 
   # API Keys（通过环境变量设置更安全，此处仅作说明）
   # 设置方式1: 环境变量 export BING_API_KEY=your_key
@@ -116,6 +120,76 @@ logging:
   max_file_size_mb: 10    # 单个日志文件最大大小
   backup_count: 5         # 保留的日志备份数量
   format: "%(asctime)s [%(levelname)s] %(name)s - %(message)s"
+
+# ── 国内规范配置 ──
+domestic_standards:
+  auto_update: true         # 联网查询时是否自动更新本地规范数据库
+  save_to_database: true    # 是否将联网查询结果写入数据库
+  table_name: "domestic_standards"  # 国内规范表名
+  max_results_per_keyword: 10       # 每个关键词最大联网检索结果数
+
+  # 国内规范快速查询入口
+  quick_entries:
+    - name: "水泥毯相关规范"
+      keywords:
+        - "水泥毯 工程应用 规范"
+        - "水泥毯 边坡防护 规范"
+        - "水泥毯 施工工法"
+    - name: "边坡防护相关规范"
+      keywords:
+        - "边坡防护 设计规范"
+        - "边坡防护 施工技术规范"
+        - "公路边坡防护 规范 JTG"
+    - name: "排水沟/截水沟/急流槽相关规范"
+      keywords:
+        - "排水沟 截水沟 急流槽 施工规范"
+        - "公路排水设施 施工规范"
+        - "排水沟衬砌 设计规范"
+    - name: "水土保持相关规范"
+      keywords:
+        - "水土保持 工程措施 规范"
+        - "水土保持 边坡防护 技术规范"
+    - name: "防渗/防冲刷相关规范"
+      keywords:
+        - "防渗 工程材料 规范"
+        - "防冲刷 工程 施工规范"
+        - "土工合成材料 防渗 防冲刷 规范"
+    - name: "国家标准 GB/GB/T"
+      keywords:
+        - "GB 土工合成材料 规范"
+        - "GB/T 边坡工程 规范"
+        - "GB 水土保持 规范"
+    - name: "公路行业标准 JTG"
+      keywords:
+        - "JTG 公路 边坡 防护 规范"
+        - "JTG 公路 排水 设计 规范"
+        - "JTG 公路 路基 施工 规范"
+    - name: "水利行业标准 SL"
+      keywords:
+        - "SL 水利 边坡 防护 规范"
+        - "SL 渠道 衬砌 施工 规范"
+        - "SL 水土保持 技术 规范"
+    - name: "电力行业标准 DL/DL/T"
+      keywords:
+        - "DL 电力 边坡 防护 规范"
+        - "DL/T 电力 水工 构筑物 规范"
+    - name: "铁路行业标准 TB/TB/T"
+      keywords:
+        - "TB 铁路 边坡 防护 规范"
+        - "TB 铁路 排水 设计 规范"
+    - name: "地方标准 DB"
+      keywords:
+        - "DB 边坡 防护 施工 技术 规程"
+        - "DB 水泥毯 工程 应用"
+    - name: "团体标准 T/CECS"
+      keywords:
+        - "T/CECS 边坡 防护 技术 规程"
+        - "T/CECS 土工合成材料 应用 规范"
+    - name: "施工工法"
+      keywords:
+        - "水泥毯 铺设施工 质量控制"
+        - "水泥毯 施工工法 工艺流程"
+        - "边坡防护 施工工法 水泥毯"
 
 # ── 数据校验规则 ──
 validation:

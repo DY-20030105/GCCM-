@@ -1,6 +1,11 @@
 """
 可视化模块 — 基于 Plotly 生成交互式图表
 用于 Streamlit 前端展示
+
+中文显示说明:
+  - 所有图表通过 apply_chinese_font() 统一应用中文字体
+  - 字体回退链: Microsoft YaHei → SimHei → sans-serif
+  - 图例、标题、坐标轴标签均会正确显示中文
 """
 
 import plotly.express as px
@@ -8,6 +13,38 @@ import plotly.graph_objects as go
 import pandas as pd
 import numpy as np
 from database import get_connection
+from queries import apply_level1_mapping, STANDARD_LEVEL1_SCENES
+
+# ══════════════════════════════════════════════════════════════
+# 中文字体配置
+# ══════════════════════════════════════════════════════════════
+CHINESE_FONT = {
+    "family": "Microsoft YaHei, SimHei, PingFang SC, Noto Sans SC, sans-serif",
+    "size": 14,
+    "color": "#262730",
+}
+
+
+def apply_chinese_font(fig):
+    """
+    为 Plotly 图表统一应用中文字体
+    修复图表中文乱码、方块等问题
+    """
+    fig.update_layout(
+        font_family=CHINESE_FONT["family"],
+        font_size=CHINESE_FONT["size"],
+        font_color=CHINESE_FONT["color"],
+        title_font_family=CHINESE_FONT["family"],
+        title_font_size=18,
+        legend_font_family=CHINESE_FONT["family"],
+        legend_font_size=12,
+    )
+    # 更新 x/y 轴标题字体
+    for axis in ["xaxis", "yaxis"]:
+        if axis in fig.layout:
+            fig.layout[axis].title.font.family = CHINESE_FONT["family"]
+            fig.layout[axis].title.font.size = 13
+    return fig
 
 
 def chart_product_thickness_bar():
@@ -35,7 +72,7 @@ def chart_product_thickness_bar():
         margin=dict(b=100),
         xaxis_tickangle=-45
     )
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_product_weight_bar():
@@ -57,7 +94,7 @@ def chart_product_weight_bar():
     )
     fig.update_traces(textposition="outside")
     fig.update_layout(height=450, xaxis_tickangle=-45)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_astm_type_pie():
@@ -76,28 +113,34 @@ def chart_astm_type_pie():
     )
     fig.update_traces(textposition="inside", textinfo="percent+label")
     fig.update_layout(height=420)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_scene_case_count():
-    """图4: 不同应用场景的案例数量统计"""
+    """图4: 不同应用场景的案例数量统计（使用标准化 5 大一级场景）"""
     conn = get_connection()
     df = pd.read_sql_query(
-        "SELECT scene_level1, COUNT(*) as cnt FROM engineering_cases GROUP BY scene_level1 ORDER BY cnt DESC",
+        "SELECT scene_level1 FROM engineering_cases",
         conn
     )
     conn.close()
 
+    # 应用标准化场景映射并统计（apply_level1_mapping 直接替换 scene_level1 值）
+    df = apply_level1_mapping(df)
+    df = df.groupby("scene_level1", as_index=False).size()
+    df.columns = ["一级场景", "案例数量"]
+    df = df.sort_values("案例数量", ascending=False)
+
     fig = px.bar(
-        df, x="scene_level1", y="cnt",
-        title="不同应用场景案例数量统计",
-        labels={"scene_level1": "应用场景", "cnt": "案例数量"},
-        color="cnt",
-        text="cnt"
+        df, x="一级场景", y="案例数量",
+        title="标准化一级场景案例数量统计（5 大场景）",
+        labels={"一级场景": "标准化一级场景", "案例数量": "案例数量"},
+        color="案例数量",
+        text="案例数量"
     )
     fig.update_traces(textposition="outside")
     fig.update_layout(height=400, xaxis_tickangle=-30)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_strata_product_grade():
@@ -116,7 +159,7 @@ def chart_strata_product_grade():
         barmode="group"
     )
     fig.update_layout(height=420, xaxis_tickangle=-45)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_water_sensitivity_thickness():
@@ -153,7 +196,7 @@ def chart_water_sensitivity_thickness():
             points="all"
         )
         fig.update_layout(height=400)
-        return fig
+        return apply_chinese_font(fig)
     return go.Figure()
 
 
@@ -186,7 +229,7 @@ def chart_cases_country_map():
         color_continuous_scale="Blues"
     )
     fig.update_layout(height=400)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_cases_year():
@@ -216,7 +259,7 @@ def chart_cases_year():
             labels={"案例数量": "案例数量"}
         )
         fig.update_layout(height=380)
-        return fig
+        return apply_chinese_font(fig)
     return go.Figure()
 
 
@@ -265,7 +308,7 @@ def chart_scoring_radar(scoring_row=None):
         height=500,
         showlegend=True
     )
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_scoring_bar():
@@ -293,7 +336,7 @@ def chart_scoring_bar():
     )
     fig.update_traces(textposition="outside")
     fig.update_layout(height=400, xaxis_tickangle=-30)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_sankey_adaptation():
@@ -352,7 +395,7 @@ def chart_sankey_adaptation():
     )])
 
     fig.update_layout(title="产品—地质—场景适配关系桑基图", height=550)
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_network_graph():
@@ -429,7 +472,7 @@ def chart_network_graph():
         xaxis=dict(showgrid=False, zeroline=False, showticklabels=False),
         yaxis=dict(showgrid=False, zeroline=False, showticklabels=False)
     )
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_thickness_range():
@@ -466,7 +509,7 @@ def chart_thickness_range():
         height=450,
         xaxis_tickangle=-45
     )
-    return fig
+    return apply_chinese_font(fig)
 
 
 def chart_risk_distribution():
@@ -503,4 +546,4 @@ def chart_risk_distribution():
     )
     fig.update_traces(textposition="outside")
     fig.update_layout(height=400, xaxis_tickangle=-45)
-    return fig
+    return apply_chinese_font(fig)

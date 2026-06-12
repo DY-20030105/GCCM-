@@ -21,6 +21,7 @@ import requests
 import json
 import re
 import time
+import os
 from urllib.parse import quote
 import sys
 from pathlib import Path
@@ -43,19 +44,42 @@ except ImportError:
     TAVILY_API_KEY = ""
     SERPAPI_API_KEY = ""
 
+# ── HTTP 代理配置（支持企业内网代理环境）──
+# 优先级: 环境变量 HTTP_PROXY / HTTPS_PROXY > config.yaml 中的 proxy 配置
+_search_proxies = None
+try:
+    from config import SEARCH_PROXY
+    if SEARCH_PROXY:
+        _search_proxies = {"http": SEARCH_PROXY, "https": SEARCH_PROXY}
+except ImportError:
+    pass
+
+# 环境变量代理（标准格式: http://proxy:8080）
+_env_http_proxy = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+_env_https_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+if _env_http_proxy or _env_https_proxy:
+    _search_proxies = {}
+    if _env_http_proxy:
+        _search_proxies["http"] = _env_http_proxy
+    if _env_https_proxy:
+        _search_proxies["https"] = _env_https_proxy
+
 # ── 会话管理（复用连接）──
 _session = None
 
 
 def get_session():
-    """获取或创建 requests 会话（复用TCP连接）"""
+    """获取或创建 requests 会话（复用TCP连接，支持代理）"""
     global _session
     if _session is None:
         _session = requests.Session()
         _session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                          "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                          "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         })
+        if _search_proxies:
+            _session.proxies.update(_search_proxies)
     return _session
 
 
@@ -83,11 +107,12 @@ def check_connectivity(force_refresh=False):
         if now - _connectivity_cache["time"] < _CACHE_TTL:
             return _connectivity_cache["status"]
 
-    # 多源并发检测
+    # 多源并发检测（国内网络友好：优先使用国内可访问的站点）
     test_urls = [
+        ("https://www.baidu.com", 5),                                          # 国内最快
         ("https://api.semanticscholar.org/graph/v1/paper/search?query=test&limit=1", 8),
-        ("https://www.bing.com", 5),
-        ("https://www.google.com", 5),
+        ("https://www.bing.com", 5),                                           # 国内通常可访问
+        ("https://www.google.com", 5),                                         # 仅海外可用
     ]
 
     for url, timeout in test_urls:
@@ -287,15 +312,31 @@ def search_ddgs(query, max_results=10):
         return results
     except ImportError:
         return [{"title": "⚠️ DDGS 搜索库未安装", "url": "",
-                 "snippet": "请运行: pip install ddgs 安装 DuckDuckGo 搜索依赖。离线 ASTM 标准库和本地资料库仍可使用。"}]
+                 "snippet": (
+                     "DuckDuckGo 搜索依赖未安装。请运行: pip install ddgs\n\n"
+                     "替代方案：\n"
+                     "1. 在 config.yaml 中切换 search_backends 为 bing/tavily/serpapi\n"
+                     "2. 使用 local_only 模式仅搜索本地数据库\n"
+                     "3. 在系统管理页面查看搜索状态"
+                 )}]
     except Exception as e:
         msg = str(e)
         if "timeout" in msg.lower() or "connect" in msg.lower():
             return [{"title": "⚠️ 网络连接超时", "url": "",
-                     "snippet": "网络不稳定或 DDGS 搜索服务不可用，建议切换搜索后端或稍后重试。"}]
+                     "snippet": (
+                         "网络不稳定或 DDGS 搜索服务不可用。\n"
+                         "建议：1) 检查网络代理设置  2) 切换搜索后端（config.yaml）\n"
+                         "3) 使用本地资料库检索（离线可用）"
+                     )}]
         if "403" in msg or "ratelimit" in msg.lower():
             return [{"title": "⚠️ DDGS 请求被限制", "url": "",
                      "snippet": "DDGS 搜索频率过高被暂时限制，请稍后重试或切换搜索后端（config.yaml）。"}]
+        # 记录详细错误到日志
+        try:
+            from modules.utils import get_logger
+            get_logger("online_search").warning(f"DDGS 搜索异常: {msg[:300]}")
+        except Exception:
+            pass
         return [{"title": f"DDGS 搜索出错", "url": "", "snippet": f"错误详情: {msg[:200]}"}]
 
 
@@ -380,6 +421,26 @@ def search_local_database(keyword):
                     "url": "",
                     "snippet": f"适宜场景: {row['priority_scenarios']}",
                     "source_type": "本地产品库"
+                })
+        except Exception:
+            pass
+
+        # 搜索国内规范库
+        try:
+            cursor = conn.execute(
+                "SELECT standard_code, standard_name, standard_type, issuing_authority, "
+                "related_scene, key_content, source_url, verification_status "
+                "FROM domestic_standards "
+                "WHERE standard_name LIKE ? OR key_content LIKE ? OR related_scene LIKE ? "
+                "   OR standard_code LIKE ? OR issuing_authority LIKE ?",
+                (f"%{keyword}%",) * 5
+            )
+            for row in cursor.fetchall():
+                results.append({
+                    "title": f"[📏 {row['standard_type']}] {row['standard_code']} {row['standard_name']}",
+                    "url": row["source_url"] or "",
+                    "snippet": f"发布单位: {row['issuing_authority']} | 适用场景: {row['related_scene']} | {row['key_content'] or ''}",
+                    "source_type": "国内规范库",
                 })
         except Exception:
             pass

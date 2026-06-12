@@ -3,10 +3,16 @@
 # 水泥毯产品-地质-案例综合数据库与适配分析系统
 set -e
 
+# ⭐ 强制 UTF-8 编码（防止中文乱码）
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export PYTHONIOENCODING=utf-8
+
 echo "============================================"
 echo "  水泥毯产品-地质-案例综合数据库系统"
 echo "  Cement Blanket Integrated Database System"
 echo "============================================"
+echo "  编码: $LANG"
 
 # 获取端口配置
 PORT=${PORT:-8501}
@@ -36,6 +42,9 @@ mkdir -p /app/outputs /app/logs
 # 显示配置信息
 echo "🔐 认证模式: ${AUTH_MODE:-none}"
 echo "🌐 联网查询: ${SEARCH_ENABLED:-true}"
+if [ -n "${HTTP_PROXY}" ]; then
+    echo "🔗 HTTP 代理: ${HTTP_PROXY}"
+fi
 echo ""
 
 # 启动 Streamlit
